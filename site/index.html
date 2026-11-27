@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="color-scheme" content="light dark">
+  <title>Převod bankovních výpisů z PDF do GPC</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <div class="page">
+    <header class="intro">
+      <h1>Převod bankovních výpisů z PDF do GPC</h1>
+      <p class="lead">Raiffeisenbank a Fio banka. Soubory se zpracují jen ve vašem prohlížeči, nikam se neodesílají.</p>
+    </header>
+
+    <main>
+      <!-- Visible until app.js runs; app.js hides it first thing. Nothing here depends on JavaScript. -->
+      <p class="warn" id="startup-notice" role="alert">Převodník se nepodařilo spustit. Aktualizujte prohlížeč na aktuální verzi (Chrome, Edge, Firefox nebo Safari) a stránku znovu otevřete.</p>
+
+      <section class="dropzone" id="dropzone" aria-label="Výběr souborů">
+        <p class="dz-text">Přetáhněte sem PDF výpisy</p>
+        <button type="button" class="btn" id="pick-btn">Vybrat soubory…</button>
+        <input type="file" id="file-input" accept=".pdf,application/pdf" multiple hidden>
+      </section>
+
+      <p class="note" id="skipped" hidden></p>
+      <p class="summary" id="summary" aria-live="polite" tabindex="-1"></p>
+      <p class="warn" id="warn" hidden>U některých výpisů nesedí kontrola, nešlo je přečíst nebo jim v PDF chybí potřebný údaj. Soubor .gpc pro ně nevznikl, zpracujte je ručně.</p>
+
+      <section class="results" id="results" hidden>
+        <div class="toolbar">
+          <button type="button" class="btn" id="zip-btn" hidden>Stáhnout vše (ZIP)</button>
+          <button type="button" class="btn btn-secondary" id="next-btn">Převést další soubory</button>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Soubor</th>
+              <th scope="col">Stav</th>
+              <th scope="col">Podrobnosti</th>
+              <th scope="col">Stáhnout</th>
+            </tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </section>
+
+      <details class="help">
+        <summary>Poznámky</summary>
+        <ul>
+          <li>Popis pohybu v souboru GPC má nejvýše 20 znaků.</li>
+          <li>U plateb na zahraniční IBAN a u plateb kartou je protiúčet v souboru nulový.</li>
+          <li>Soubory .gpc jsou v kódování Windows-1250.</li>
+          <li>Stejný výpis uložený dvakrát se převede jen jednou, druhý soubor se přeskočí.</li>
+          <li>Pokud se součty pohybů neshodují s údaji na výpisu, soubor .gpc se nevytvoří.</li>
+        </ul>
+      </details>
+    </main>
+
+    <footer class="footer">
+      <span id="version"></span><a href="https://github.com/Jirijancik/gpc-prevodnik">Zdrojový kód na GitHubu</a>
+    </footer>
+  </div>
+
+  <script type="module" src="src/ui/app.js"></script>
+</body>
+</html>

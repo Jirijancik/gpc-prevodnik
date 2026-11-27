@@ -1,0 +1,357 @@
+/* Převod bankovních výpisů: jeden sloupec, bez webových fontů a obrázků. */
+
+:root {
+  color-scheme: light dark;
+  --bg: #f4f5f7;
+  --surface: #ffffff;
+  --text: #1d2128;
+  --muted: #4a5260;
+  --line: #d3d8df;
+  --drop-line: #6f7a89;
+  --drop-bg: #e6eefa;
+  --accent: #1f4e79;
+  --accent-hover: #173b5c;
+  --on-accent: #ffffff;
+  --focus: #0b5cad;
+  --ok-bg: #e2f1e6;
+  --ok-text: #14532a;
+  --skip-bg: #e7e9ec;
+  --skip-text: #374151;
+  --err-bg: #fbe2df;
+  --err-text: #8a1c14;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14171c;
+    --surface: #1c2128;
+    --text: #e7eaef;
+    --muted: #b4bcc8;
+    --line: #3a424e;
+    --drop-line: #7d8898;
+    --drop-bg: #1f2d3f;
+    --accent: #8ab4e4;
+    --accent-hover: #a5c8ec;
+    --on-accent: #0e1620;
+    --focus: #9cc7f5;
+    --ok-bg: #1d3b28;
+    --ok-text: #a9e6bf;
+    --skip-bg: #2b3038;
+    --skip-text: #d3d9e2;
+    --err-bg: #4a2224;
+    --err-text: #ffb8b0;
+  }
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+a {
+  color: var(--accent);
+  text-underline-offset: 2px;
+}
+
+.page {
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: 1.5rem 1rem 2rem;
+}
+
+.intro h1 {
+  margin: 0 0 0.4rem;
+  font-size: clamp(1.35rem, 4vw, 1.6rem);
+  line-height: 1.25;
+}
+
+.lead {
+  margin: 0;
+  color: var(--muted);
+}
+
+main {
+  margin-top: 1.25rem;
+}
+
+/* Drop zone */
+
+.dropzone {
+  background: var(--surface);
+  border: 2px dashed var(--drop-line);
+  border-radius: 10px;
+  padding: 1.75rem 1rem;
+  text-align: center;
+}
+
+.dropzone.is-over {
+  background: var(--drop-bg);
+  border-style: solid;
+  border-color: var(--accent);
+}
+
+.dz-text {
+  margin: 0 0 1rem;
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+
+/* Buttons */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0.5rem 1.1rem;
+  font: inherit;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--on-accent);
+  background: var(--accent);
+  border: 2px solid var(--accent);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-secondary {
+  color: var(--accent);
+  background: transparent;
+}
+
+.btn-secondary:hover:not(:disabled) {
+  color: var(--accent);
+  background: var(--drop-bg);
+  border-color: var(--accent);
+}
+
+/* Messages */
+
+.note {
+  margin: 0.75rem 0 0;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+.summary {
+  margin: 0.9rem 0 0;
+  font-weight: 600;
+}
+
+.summary:empty {
+  margin: 0;
+}
+
+/* Focus moves here after each state change; it is not a control, so it gets no ring. */
+.summary[tabindex="-1"]:focus {
+  outline: none;
+}
+
+.warn {
+  margin: 0.75rem 0 0;
+  padding: 0.6rem 0.8rem;
+  border-radius: 8px;
+  background: var(--err-bg);
+  color: var(--err-text);
+}
+
+/* Results */
+
+.results {
+  margin-top: 1rem;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+th,
+td {
+  padding: 0.6rem;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: break-word; /* breaks only where a word does not fit; keeps narrow columns from shrinking */
+}
+
+thead th {
+  border-bottom-width: 2px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+td.c-name {
+  font-weight: 600;
+  overflow-wrap: anywhere; /* a long file name may break inside a word, but the column keeps its share below */
+}
+
+@media (min-width: 601px) {
+  td.c-name {
+    width: 30%;
+  }
+}
+
+td.c-details {
+  font-size: 0.95rem;
+}
+
+td.c-dl {
+  white-space: nowrap;
+}
+
+.badge {
+  display: inline-block;
+  padding: 0.1rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.badge-ok {
+  background: var(--ok-bg);
+  color: var(--ok-text);
+}
+
+.badge-skip {
+  background: var(--skip-bg);
+  color: var(--skip-text);
+}
+
+.badge-error {
+  background: var(--err-bg);
+  color: var(--err-text);
+}
+
+/* Phone: each result becomes a card, so nothing scrolls sideways */
+
+@media (max-width: 600px) {
+  .results thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  .results table,
+  .results tbody,
+  .results tr,
+  .results td {
+    display: block;
+    width: 100%;
+  }
+
+  .results table {
+    background: none;
+    border: 0;
+  }
+
+  .results tr {
+    margin-bottom: 0.75rem;
+    padding: 0.25rem 0.8rem;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+  }
+
+  .results td {
+    display: grid;
+    grid-template-columns: 7rem 1fr;
+    gap: 0.5rem;
+    align-items: center;
+    padding: 0.45rem 0;
+    border-bottom: 0;
+  }
+
+  .results td:empty {
+    display: none;
+  }
+
+  .results td::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font-size: 0.85rem;
+  }
+
+  .results td.c-name {
+    padding-top: 0.6rem;
+    font-size: 1.02rem;
+  }
+}
+
+/* Notes and footer */
+
+.help {
+  margin-top: 1.75rem;
+}
+
+.help summary {
+  padding: 0.5rem 0;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.help ul {
+  margin: 0.25rem 0 0;
+  padding-left: 1.25rem;
+  color: var(--muted);
+}
+
+.help li + li {
+  margin-top: 0.35rem;
+}
+
+.footer {
+  margin-top: 2rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.9rem;
+}

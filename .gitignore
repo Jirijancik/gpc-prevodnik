@@ -1,0 +1,8 @@
+test-data/
+local/
+node_modules/
+.DS_Store
+*.gpc
+*.pdf
+.venv/
+__pycache__/

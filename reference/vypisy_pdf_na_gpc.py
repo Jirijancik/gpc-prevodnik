@@ -1,0 +1,556 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Převod PDF výpisů z banky do formátu GPC (ABO) pro účetní programy.
+Umí banky: Raiffeisenbank, Fio banka (banka se pozná automaticky).
+
+Použití:
+  1. Dejte tento soubor do složky s PDF výpisy (banky můžou být smíchané).
+  2. Spusťte ho (Windows: dvojklik na "Prevest vypisy.bat").
+  3. Ke každému PDF vznikne ve stejné složce soubor .gpc se stejným názvem.
+
+Každý výpis se kontroluje: součet příjmů, výdajů a konečný zůstatek musí
+sedět s údaji na výpisu. Pokud nesedí, soubor .gpc se nevytvoří.
+Stejný výpis uložený dvakrát (např. "... (1).pdf") se převede jen jednou.
+"""
+import datetime
+import re
+import subprocess
+import sys
+import traceback
+from decimal import Decimal
+from pathlib import Path
+
+CURRENCY_CODES = {
+    "CZK": "0203", "EUR": "0978", "USD": "0840", "PLN": "0985", "NOK": "0578",
+    "GBP": "0826", "CHF": "0756", "HUF": "0348", "SEK": "0752", "DKK": "0208",
+    "JPY": "0392", "CAD": "0124", "AUD": "0036", "RON": "0946", "BGN": "0975",
+    "CNY": "0156", "TRY": "0949",
+}
+IBAN_LENGTHS = {
+    "CZ": 24, "SK": 24, "AT": 20, "DE": 22, "PL": 28, "HU": 28, "NL": 18,
+    "BE": 16, "FR": 27, "IT": 27, "ES": 24, "GB": 22, "CH": 21, "LU": 20,
+    "SI": 19, "HR": 21, "RO": 24, "BG": 22, "LT": 20, "LV": 21, "EE": 20,
+    "DK": 18, "SE": 24, "NO": 15, "FI": 18, "IE": 22, "PT": 25, "GR": 27,
+}
+
+DATE_RE = re.compile(r"^(\d{1,2})\.\s*(\d{1,2})\.\s*(\d{4})$")
+DOMESTIC_RE = re.compile(r"^(?:(\d{1,6})-)?(\d{1,10})/(\d{4})$")
+NUM = r"(-?\d[\d  ]*[.,]\d{2})"
+
+
+class Skip(Exception):
+    """Soubor se nemá převádět (není to podporovaný výpis, duplicita) – přeskočit."""
+
+
+def ensure_pdfplumber():
+    try:
+        import pdfplumber
+        return pdfplumber
+    except ImportError:
+        pass
+    print("Instaluji knihovnu pdfplumber (jen při prvním spuštění, chvíli to potrvá)...")
+    cmd = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "-q", "pdfplumber"]
+    if subprocess.call(cmd) != 0:
+        subprocess.call(cmd + ["--user"])
+    import importlib
+    import site
+    importlib.invalidate_caches()
+    try:
+        user_site = site.getusersitepackages()
+        if user_site not in sys.path:
+            sys.path.append(user_site)
+    except Exception:
+        pass
+    import pdfplumber
+    return pdfplumber
+
+
+# ================================================================ společné pomocné funkce
+
+def to_dec(s):
+    return Decimal(s.replace(" ", "").replace(" ", "").replace(",", "."))
+
+
+def to_date(s):
+    m = DATE_RE.match(s.strip())
+    return datetime.date(int(m.group(3)), int(m.group(2)), int(m.group(1)))
+
+
+def lines_of(words, tol=2.0):
+    """Seskupí slova do řádků podle svislé pozice."""
+    out = []
+    for w in sorted(words, key=lambda w: (w["y"], w["x0"])):
+        if out and w["y"] - out[-1]["y"] <= tol:
+            out[-1]["words"].append(w)
+        else:
+            out.append({"y": w["y"], "words": [w]})
+    for line in out:
+        line["words"].sort(key=lambda w: w["x0"])
+        line["text"] = " ".join(w["text"] for w in line["words"])
+    return out
+
+
+def page_words(page, offset=0):
+    words = page.extract_words(x_tolerance=1.5)
+    out = []
+    for w in words:
+        if not w.get("upright", True):
+            continue  # svislý text na okraji stránky
+        w = dict(w)
+        w["y"] = offset + w["top"]
+        out.append(w)
+    return out
+
+
+def col_text(row, col):
+    return " ".join(w["text"] for w in row["words"] if w["col"] == col)
+
+
+def table_words(pdf, layout_fn):
+    """Slova tabulky pohybů ze všech stránek (bez záhlaví a zápatí), s číslem sloupce."""
+    out = []
+    for i, page in enumerate(pdf.pages):
+        words = page_words(page, offset=i * 10000)
+        lines = lines_of(words)
+        layout = layout_fn(lines)
+        if not layout:
+            continue
+        top, bottom, bounds = layout
+        if bottom is None:
+            bottom = i * 10000 + page.height
+        for w in words:
+            if top < w["y"] < bottom - 1:
+                w["col"] = sum(1 for b in bounds if w["x0"] >= b)
+                out.append(w)
+    return lines_of(out)
+
+
+def find_value(pattern, text, what):
+    m = re.search(pattern, text)
+    if not m:
+        raise Skip("nenašel jsem v PDF údaj: " + what)
+    return m
+
+
+def account_complete(acc):
+    if DOMESTIC_RE.match(acc):
+        return True
+    if re.match(r"^[A-Z]{2}\d{2}", acc):
+        return len(acc) >= IBAN_LENGTHS.get(acc[:2], 0)
+    return False
+
+
+# ================================================================ Raiffeisenbank
+
+RB_AMOUNT_END_RE = re.compile(r"([+-]?\d[\d ]*[.,]\d{2})\s+([A-Z]{3})$")
+
+
+def rb_header(page):
+    words = page_words(page)
+    full = "\n".join(l["text"] for l in lines_of(words))
+    left = "\n".join(l["text"] for l in lines_of([w for w in words if w["x0"] < page.width * 0.55]))
+    acc = find_value(r"Číslo účtu:\s*(\S+)/(\d{4})\s+([A-Z]{3})", left, "Číslo účtu")
+    period = find_value(r"Pořadové č\. výpisu:\s*(\d+)\s+za období:\s*(\d{1,2}\.\s*\d{1,2}\.\s*\d{4})\s*-\s*"
+                        r"(\d{1,2}\.\s*\d{1,2}\.\s*\d{4})", full, "Pořadové č. výpisu")
+    name_m = re.search(r"Název účtu:\s*(.+)", left)
+    return {
+        "account": acc.group(1) + "/" + acc.group(2),
+        "currency": acc.group(3),
+        "name": name_m.group(1).strip() if name_m else "",
+        "opening": to_dec(find_value(r"Počáteční zůstatek:\s*" + NUM, left, "Počáteční zůstatek").group(1)),
+        "credit": to_dec(find_value(r"Příjmy celkem:\s*" + NUM, left, "Příjmy celkem").group(1)),
+        "debit": to_dec(find_value(r"Výdaje celkem:\s*" + NUM, left, "Výdaje celkem").group(1)),
+        "closing": to_dec(find_value(r"Konečný zůstatek:\s*" + NUM, left, "Konečný zůstatek").group(1)),
+        "number": int(period.group(1)),
+        "date_from": to_date(period.group(2)),
+        "date_to": to_date(period.group(3)),
+    }
+
+
+def rb_layout(lines):
+    head = next((l for l in lines if l["text"].startswith("Datum Kategorie")), None)
+    last = next((l for l in lines if l["text"].startswith("Kód transakce")), None)
+    if not head or not last:
+        return None
+    x = {w["text"]: w["x0"] for w in head["words"]}
+    try:
+        bounds = [x["Kategorie"] - 3, x["Typ"] - 3, x["VS"] - 3, x["Poplatek"] - 3]
+    except KeyError:
+        return None
+    footer = min([l["y"] for l in lines if l["text"].startswith("Strana ")] or [None], key=lambda v: v or 1e9)
+    return last["y"] + 4, footer, bounds
+
+
+def rb_split(rows):
+    blocks, cur, has_code, skip = [], None, False, False
+    for row in rows:
+        text = row["text"]
+        if text.startswith("Zpráva pro klienta"):
+            break
+        if text.startswith("V rámci souhrnné položky"):
+            skip = True
+            continue
+        c0 = col_text(row, 0)
+        if DATE_RE.match(c0) and RB_AMOUNT_END_RE.search(col_text(row, 4)) and (cur is None or has_code):
+            cur, has_code, skip = [], False, False
+            blocks.append(cur)
+        if cur is None or skip:
+            continue
+        if re.fullmatch(r"\d{5,}", c0):
+            has_code = True
+        cur.extend(row["words"])
+    return blocks
+
+
+def rb_transaction(words):
+    col = {i: lines_of([w for w in words if w["col"] == i]) for i in range(5)}
+    c0 = col[0]
+    r1 = c0[0]["y"]
+    dates = [l for l in c0 if DATE_RE.match(l["text"])]
+    codes = [l for l in c0 if re.fullmatch(r"\d{5,}", l["text"])]
+    posted = to_date(dates[0]["text"])
+    valuta = to_date(dates[1]["text"]) if len(dates) > 1 else posted
+    r2 = dates[1]["y"] if len(dates) > 1 else r1 + 11
+    code = codes[0]["text"] if codes else ""
+    r3 = codes[0]["y"] if codes else r2 + 11
+
+    # částka (a případný poplatek před ní)
+    amount_line = min(col[4], key=lambda l: abs(l["y"] - r1))
+    m = RB_AMOUNT_END_RE.search(amount_line["text"])
+    amount, currency = to_dec(m.group(1)), m.group(2)
+    fee = amount_line["text"][:m.start()].strip()
+
+    # kategorie / číslo protiúčtu / název protiúčtu
+    category = " ".join(l["text"] for l in col[1] if l["y"] <= r1 + 2)
+    rest = [l for l in col[1] if l["y"] > r1 + 2]
+    account = ""
+    if rest and abs(rest[0]["y"] - r2) <= 3 and re.match(r"^(\d|[A-Z]{2}\d{2})\S*$", rest[0]["text"]):
+        account = rest.pop(0)["text"]
+        tail = r"[A-Z0-9]+" if account[:1].isalpha() else r"[0-9/-]+"
+        while rest and not account_complete(account) and re.fullmatch(tail, rest[0]["text"]):
+            account += rest.pop(0)["text"]
+    name = " ".join(l["text"] for l in rest)
+
+    # typ transakce / zpráva / poznámka
+    typ = " ".join(l["text"] for l in col[2] if l["y"] < r2 - 1.5)
+    all_msg = " ".join(l["text"] for l in col[2] if l["y"] >= r2 - 1.5)
+    message = re.sub(r"\b(VS|KS|SS):\s*\S*", "", all_msg)
+    message = re.sub(r"\s+", " ", message).strip()
+
+    # VS / KS / SS – ze sloupce, jinak ze zprávy
+    sym = {"VS": "", "KS": "", "SS": ""}
+    for l in col[3]:
+        key = min((abs(l["y"] - r1), "VS"), (abs(l["y"] - r2), "KS"), (abs(l["y"] - r3), "SS"))[1]
+        if l["text"].isdigit() and not sym[key]:
+            sym[key] = l["text"]
+    for k in sym:
+        if not sym[k]:
+            mm = re.search(k + r":\s*(\d+)", all_msg)
+            if mm:
+                sym[k] = mm.group(1)
+
+    # krátký popis (do GPC se vejde 20 znaků)
+    if "PK:" in all_msg:  # platba kartou / bankomat: místo jména držitele karty obchodník
+        after = all_msg.split("PK:", 1)[1].split(None, 1)
+        parts = [p.strip() for p in (after[1] if len(after) > 1 else "").split(";")]
+        parts = [p for p in parts if p and not re.fullmatch(r"\d+([.,]\d+)?\s*[A-Z]{3}", p)]
+        desc = parts[0] if parts else name
+        if "bankomat" in (category + " " + typ).lower():
+            desc = "Bankomat " + desc
+    elif category.startswith("Poplatek"):
+        desc = "Poplatek " + typ
+    else:
+        desc = name or message or typ or category
+
+    return {
+        "posted": posted, "valuta": valuta, "amount": amount, "currency": currency,
+        "fee": fee, "account": account, "vs": sym["VS"], "ks": sym["KS"], "ss": sym["SS"],
+        "code": code, "desc": desc,
+    }
+
+
+def parse_rb(pdf):
+    h = rb_header(pdf.pages[0])
+    txns = [rb_transaction(b) for b in rb_split(table_words(pdf, rb_layout))]
+    return h, txns
+
+
+# ================================================================ Fio banka
+
+FIO_AMOUNT_RE = re.compile(r"^-?\d[\d ]*,\d{2}$")
+FIO_CURRENCY = {"Kč": "CZK", "KČ": "CZK"}
+
+
+def fio_header(page):
+    words = page_words(page)
+    left = "\n".join(l["text"] for l in lines_of([w for w in words if w["x0"] < page.width * 0.5]))
+    acc = find_value(r"Číslo účtu:\s*(\d[\d-]*/\d{4})", left, "Číslo účtu")
+    number = find_value(r"(?:Číslo výpisu|Spisová značka):\s*(\d+)/\d{4}", left, "Číslo výpisu")
+    period = find_value(r"Výpis za období\s*(\d{1,2}\.\d{1,2}\.\d{4})\s*-\s*(\d{1,2}\.\d{1,2}\.\d{4})",
+                        left, "Výpis za období")
+    cur = find_value(r"Měna účtu\s+(\S+)", left, "Měna účtu").group(1)
+    owner = re.search(r"Majitel účtu:\s*(.+)", left)
+    name = ""
+    if owner:  # "Firma, s.r.o., Ulice 12 ..." -> "Firma, s.r.o."
+        parts = []
+        for p in owner.group(1).split(", "):
+            if re.search(r"\d", p):
+                break
+            parts.append(p)
+        name = ", ".join(parts) or owner.group(1)
+    return {
+        "account": acc.group(1),
+        "currency": FIO_CURRENCY.get(cur, cur.upper()),
+        "name": name.strip(),
+        "opening": to_dec(find_value(r"Starý zůstatek\s+" + NUM, left, "Starý zůstatek").group(1)),
+        "credit": abs(to_dec(find_value(r"Suma příjmů\s+" + NUM, left, "Suma příjmů").group(1))),
+        "debit": abs(to_dec(find_value(r"Suma výdajů\s+" + NUM, left, "Suma výdajů").group(1))),
+        "closing": to_dec(find_value(r"Nový zůstatek\s+" + NUM, left, "Nový zůstatek").group(1)),
+        "number": int(number.group(1)),
+        "date_from": to_date(period.group(1).replace(".", ". ")),
+        "date_to": to_date(period.group(2).replace(".", ". ")),
+    }
+
+
+def fio_layout(lines):
+    head = next((l for l in lines if l["text"].startswith("Datum účtování")), None)
+    last = next((l for l in lines if l["text"].startswith("Uživatelský symbol")), None)
+    if not head or not last:
+        return None
+    x = {w["text"]: w["x0"] for w in head["words"]}
+    try:
+        bounds = [x["Operace"] - 3, x["Číslo"] - 3, x["Částka"] - 70]
+    except KeyError:
+        return None
+    footer = [l["y"] for l in lines if re.fullmatch(r"\d+ z \d+", l["text"]) or l["text"].startswith("Fio banka, a.s.")]
+    return last["y"] + 4, (min(footer) if footer else None), bounds
+
+
+def fio_split(rows):
+    blocks, cur = [], None
+    for row in rows:
+        if "konec sestavy" in row["text"]:
+            break
+        if DATE_RE.match(col_text(row, 0)) and FIO_AMOUNT_RE.match(col_text(row, 3)):
+            cur = []
+            blocks.append(cur)
+        if cur is not None:
+            cur.extend(row["words"])
+    return blocks
+
+
+def fio_transaction(words, currency):
+    lines = lines_of(words)
+    col = {i: lines_of([w for w in words if w["col"] == i]) for i in range(4)}
+    r1 = lines[0]["y"]
+    dates = [l for l in col[0] if DATE_RE.match(l["text"])]
+    ids = [l for l in col[0] if re.fullmatch(r"\d{5,}", l["text"])]
+    posted = to_date(dates[0]["text"])
+    valuta = to_date(dates[1]["text"]) if len(dates) > 1 else posted
+    code = ids[0]["text"] if ids else ""
+    r_id = ids[0]["y"] if ids else (dates[-1]["y"] + 12)
+
+    amount = to_dec(col_text(lines[0], 3))
+    operace = " ".join(l["text"] for l in col[1] if l["y"] <= r1 + 2)
+    upresneni = " ".join(l["text"] for l in col[1] if r1 + 2 < l["y"] < r_id - 1.5)
+    account = " ".join(l["text"] for l in col[2] if l["y"] <= r1 + 2).replace(" ", "")
+    name = " ".join(l["text"] for l in col[2] if r1 + 2 < l["y"] < r_id - 1.5)
+
+    # od řádku s ID operace dál: symboly, zpráva pro příjemce, poznámka (přes celou šířku)
+    after = [l for l in lines if l["y"] >= r_id - 1.5]
+    after_text = [" ".join(w["text"] for w in l["words"] if w["col"] != 0) for l in after]
+    sym_text = " ".join(after_text)
+    sym = {}
+    for k in ("VS", "KS", "SS"):
+        mm = re.search(r"\b" + k + r":\s*(\d+)", sym_text)
+        sym[k] = mm.group(1) if mm else ""
+    messages = [t for t in after_text if t and not re.fullmatch(r"((VS|KS|SS):\s*\d*,?\s*)+", t)]
+
+    if "kartou" in operace.lower():
+        desc = re.sub(r"^Nákup:\s*", "", upresneni).split(",")[0]
+    elif name:
+        desc = name
+    elif messages:
+        desc = messages[-1]  # poslední řádek bývá vlastní poznámka plátce (např. "nájem 1/25")
+    else:
+        desc = upresneni or operace
+
+    return {
+        "posted": posted, "valuta": valuta, "amount": amount, "currency": currency,
+        "fee": "", "account": account if account_complete(account) else "",
+        "vs": sym["VS"], "ks": sym["KS"], "ss": sym["SS"], "code": code, "desc": desc,
+    }
+
+
+def parse_fio(pdf):
+    h = fio_header(pdf.pages[0])
+    txns = [fio_transaction(b, h["currency"]) for b in fio_split(table_words(pdf, fio_layout))]
+    return h, txns
+
+
+# ================================================================ rozpoznání banky
+
+BANKS = [
+    # (název, poznávací znaky na 1. stránce, funkce pro čtení)
+    ("Raiffeisenbank", ("RZBCCZPP", "Raiffeisenbank a.s."), parse_rb),
+    ("Fio banka", ("FIOBCZPP", "Fio banka, a.s."), parse_fio),
+]
+
+
+def detect_bank(page):
+    text = page.extract_text() or ""
+    for name, marks, parser in BANKS:
+        if any(m in text for m in marks):
+            return name, parser
+    raise Skip("není to výpis z podporované banky (" + ", ".join(b[0] for b in BANKS) + ")")
+
+
+# ================================================================ zápis GPC
+
+def acc16(account):
+    if not account:
+        return "0" * 16
+    prefix, _, number = account.rpartition("-")
+    return prefix.zfill(6) + number.zfill(10)
+
+
+def counter_account(account):
+    m = DOMESTIC_RE.match(account)
+    if m:
+        return acc16((m.group(1) + "-" if m.group(1) else "") + m.group(2)), m.group(3)
+    if account.startswith("CZ") and len(account) == 24 and account[2:].isdigit():
+        return account[8:24], account[4:8]
+    return "0" * 16, "0000"  # zahraniční IBAN se do GPC nevejde
+
+
+def ddmmyy(d):
+    return d.strftime("%d%m%y")
+
+
+def fit(s, n):
+    return s[:n].ljust(n)
+
+
+def cents(x):
+    return str(int((abs(x) * 100).to_integral_value()))
+
+
+def digits(s, n):
+    return s.zfill(n)[-n:]
+
+
+def gpc_header(h, debit, credit):
+    own = h["account"].split("/")[0]
+    line = ("074" + acc16(own) + fit(h["name"], 20)
+            + ddmmyy(h["date_from"] - datetime.timedelta(days=1))
+            + cents(h["opening"]).zfill(14) + ("-" if h["opening"] < 0 else "+")
+            + cents(h["closing"]).zfill(14) + ("-" if h["closing"] < 0 else "+")
+            + cents(debit).zfill(14) + "0"
+            + cents(credit).zfill(14) + "0"
+            + digits(str(h["number"]), 3) + ddmmyy(h["date_to"]) + " " * 14)
+    assert len(line) == 128
+    return line
+
+
+def gpc_item(h, t):
+    own = h["account"].split("/")[0]
+    counter, bank = counter_account(t["account"])
+    line = ("075" + acc16(own) + counter + digits(t["code"], 13)
+            + cents(t["amount"]).zfill(12) + ("1" if t["amount"] < 0 else "2")
+            + digits(t["vs"], 10) + "00" + bank + digits(t["ks"], 4) + digits(t["ss"], 10)
+            + ddmmyy(t["valuta"]) + fit(t["desc"], 20) + "0"
+            + CURRENCY_CODES.get(t["currency"], "0000") + ddmmyy(t["posted"]))
+    assert len(line) == 128
+    return line
+
+
+def money(x):
+    return "{:,.2f}".format(x).replace(",", " ")
+
+
+# ================================================================ hlavní část
+
+def convert(pdfplumber, pdf_path, seen):
+    with pdfplumber.open(str(pdf_path)) as pdf:
+        bank, parser = detect_bank(pdf.pages[0])
+        h, txns = parser(pdf)
+
+    key = (bank, h["account"], h["currency"], h["number"], h["date_from"], h["date_to"])
+    if key in seen:
+        raise Skip("stejný výpis jako {} (duplicitní soubor)".format(seen[key]))
+    seen[key] = pdf_path.name
+
+    cur = h["currency"]
+    debit = sum((-t["amount"] for t in txns if t["amount"] < 0), Decimal(0))
+    credit = sum((t["amount"] for t in txns if t["amount"] > 0), Decimal(0))
+    problems = []
+    if debit != h["debit"]:
+        problems.append("výdaje {} místo {}".format(money(debit), money(h["debit"])))
+    if credit != h["credit"]:
+        problems.append("příjmy {} místo {}".format(money(credit), money(h["credit"])))
+    if h["opening"] + credit - debit != h["closing"]:
+        problems.append("konečný zůstatek nesedí")
+    odd = [t["code"] for t in txns if t["currency"] != cur]
+    if odd:
+        problems.append("pohyby v jiné měně než účet: " + ", ".join(odd))
+    if problems:
+        raise ValueError("načtené pohyby nesedí s výpisem ({}), soubor .gpc nevytvořen. "
+                         "Načteno pohybů: {}".format("; ".join(problems), len(txns)))
+
+    lines = [gpc_header(h, debit, credit)] + [gpc_item(h, t) for t in txns]
+    out = pdf_path.with_suffix(".gpc")
+    with open(str(out), "w", encoding="cp1250", errors="replace", newline="") as f:
+        f.write("\r\n".join(lines) + "\r\n")
+
+    notes = [bank, "{} pohybů".format(len(txns)), cur, "výpis č. {}".format(h["number"]),
+             "{:%d.%m.%Y}–{:%d.%m.%Y}".format(h["date_from"], h["date_to"]),
+             "zůstatek {} → {}".format(money(h["opening"]), money(h["closing"]))]
+    fees = [t for t in txns if t["fee"]]
+    if fees:
+        notes.append("POZOR: u {} pohybů je vyplněn sloupec Poplatek, zkontrolujte".format(len(fees)))
+    return "{} → {}  ({})".format(pdf_path.name, out.name, ", ".join(notes))
+
+
+def sort_key(p):
+    # originál před kopií "název (1).pdf", aby se jako duplicita přeskočila kopie
+    base = re.sub(r"\s*\(\d+\)$", "", p.stem)
+    return (base.lower(), base != p.stem, p.stem.lower())
+
+
+def main():
+    try:
+        sys.stdout.reconfigure(errors="replace")
+    except Exception:
+        pass
+    folder = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent
+    pdfs = sorted((p for p in folder.iterdir() if p.suffix.lower() == ".pdf"), key=sort_key)
+    print("Složka:", folder)
+    if not pdfs:
+        print("Ve složce nejsou žádné PDF soubory.")
+        return
+    pdfplumber = ensure_pdfplumber()
+    ok = failed = skipped = 0
+    seen = {}
+    for p in pdfs:
+        try:
+            print("OK         ", convert(pdfplumber, p, seen))
+            ok += 1
+        except Skip as e:
+            print("PŘESKOČENO ", p.name, "–", e)
+            skipped += 1
+        except Exception as e:
+            print("CHYBA      ", p.name, "–", e)
+            failed += 1
+    print("\nHotovo. Převedeno: {}, přeskočeno: {}, chyby: {}.".format(ok, skipped, failed))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception:
+        traceback.print_exc()
+    try:
+        input("\nStiskněte Enter pro zavření okna...")
+    except EOFError:
+        pass

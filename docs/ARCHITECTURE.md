@@ -1,0 +1,523 @@
+# gpc-prevodnik: architecture
+
+Browser port of `reference/vypisy_pdf_na_gpc.py` (Raiffeisenbank + Fio PDF statements → GPC/ABO files).
+Static site on GitHub Pages, no server, no build step, nothing to install. The Python script stays in the
+repo as the behavioural reference: **when this document and the Python disagree, the Python wins**, except
+for the deviations listed in §7.
+
+## 0. Rules for every work package
+
+- **No real data in the repo.** `test-data/` (PDFs, expected `.gpc`, `words.json`) is gitignored and holds
+  real bank data. Never copy names, account numbers, VS, amounts or message texts from it into code, tests,
+  comments, fixtures or commit messages. Synthetic fixtures use invented values only.
+- Plain ES modules, `.js` extension in every import, relative paths only (`./`, `../`), no leading `/`.
+- `site/src/core/**` must not touch `document`, `window`, `navigator` or Node built-ins: it runs unchanged
+  in the browser and in Node 22.
+- No dependencies in `package.json`. Third-party code exists only under `site/vendor/`.
+- A package edits only the files it owns (§5). Needs outside it go to the orchestrator.
+- Spike already done (pdf.js 6.5.438, Node 22.21): the word extraction in Appendix A reproduces pdfplumber's
+  words for all 8 test PDFs (6 957 upright words: same text, same order; x exact; `top` exact for Raiffeisen and
+  within 0.048 pt for Fio body text, 0.105 pt max on a 55 pt glyph).
+
+## 1. Layout, modules, contracts
+
+```
+site/                         the ONLY folder deployed to Pages
+  index.html  .nojekyll  css/app.css
+  src/core/
+    errors.js       SkipError
+    text.js         shared helpers ported from Python (lines, columns, numbers, dates, regex)
+    pdf-loader.js   loads vendored pdf.js, wires the worker, bytes -> PageWords[]
+    pywords.js      pdf.js page -> pdfplumber-compatible words (the risky part)
+    bank-rb.js      Raiffeisenbank reader (port of rb_*)
+    bank-fio.js     Fio reader (port of fio_*)
+    banks.js        BANKS registry + detectBank
+    cp1250.js       Windows-1250 encoder
+    gpc.js          074/075 line writer, file bytes
+    convert.js      batch pipeline: sort, detect, parse, duplicates, totals check, GPC
+  src/ui/
+    app.js          DOM wiring
+    download.js     Blob download, ZIP, name de-duplication
+  vendor/
+    pdfjs/pdf.min.mjs  pdfjs/pdf.worker.min.mjs  pdfjs/LICENSE
+    fflate/fflate.js   fflate/LICENSE
+    README.md       versions, source tarballs, sha256
+tests/              node --test (helpers.js + *.test.js)
+tools/              vendor.sh, dump_words.py
+reference/          vypisy_pdf_na_gpc.py (do not edit except decision D1)
+docs/ARCHITECTURE.md
+.github/workflows/pages.yml
+package.json  README.md  .gitignore
+```
+
+### Data shapes
+
+```js
+// Word: one pdfplumber word, upright only. Coordinates in PDF points, top measured from page top.
+{ text: string, x0: number, x1: number, top: number }
+// PageWords: one page
+{ width: number, height: number, words: Word[] }          // words in pdfplumber order
+// PWord: Word + { y: number, col?: number }               // y = pageIndex*10000 + top
+// Line
+{ y: number, words: PWord[], text: string }                // text = words joined by " "
+// Date3 (never use JS Date for statement dates)
+{ y: number, m: number, d: number }
+// Header. All money = integer haléře/cents (Number, exact).
+{ account: "1234567890/2010", currency: "CZK", name: string,
+  opening: int, closing: int,          // signed
+  credit: int, debit: int,             // >= 0
+  number: int, dateFrom: Date3, dateTo: Date3 }
+// Txn
+{ posted: Date3, valuta: Date3, amount: int /*signed*/, currency: string, fee: string,
+  account: string /* "" | "123-456/0100" | IBAN */, vs: string, ks: string, ss: string,
+  code: string, desc: string }
+// Result (one per input PDF, in processing order)
+{ name: string, status: "ok" | "skip" | "error", message: string,
+  bank?: string, outName?: string, bytes?: Uint8Array, notes?: string[], count?: number,
+  missingValue?: true }                                  // skip from parse(): a required header value was not found
+```
+
+### Exports (exact)
+
+```js
+// errors.js
+export class SkipError extends Error {}
+
+// text.js
+export const DATE_RE, DOMESTIC_RE;            // same patterns as Python
+export const NUM;                             // string source: "(-?\\d[\\d \\u00a0]*[.,]\\d{2})"
+export const IBAN_LENGTHS;
+export function toHal(s);                     // to_dec -> integer haléře; "-15 000.00" -> -1500000, "12 345,67" -> 1234567
+export function toDate(s);                    // -> Date3, throws Error on no match / impossible date
+export function prevDay(d);                   // Date3 - 1 day (pure arithmetic, leap years)
+export function fmtDate(d);                   // "01.02.2025"
+export function linesOf(words, tol = 2.0);    // -> Line[]
+export function pageWords(page, offset = 0);  // PageWords -> PWord[] (adds y; see D1)
+export function colText(row, col);
+export function tableWords(pages, layoutFn);  // -> Line[]; layoutFn(lines) -> null | [top, bottomOrNull, bounds]
+export function findValue(re, text, what);    // RegExp match or throw SkipError("nenašel jsem v PDF údaj: " + what)
+export function accountComplete(acc);
+export function cmpStr(a, b);                 // code-point order, returns -1/0/1
+
+// pdf-loader.js
+export async function loadPages(bytes /*Uint8Array*/);   // -> PageWords[]; destroys the document
+// pywords.js
+export async function extractPageWords(pdfjs, page);     // -> PageWords
+export function charsToWords(chars, xTol = 1.5, yTol = 3); // pure; chars: {text,x0,x1,top,upright}[] -> Word[]
+
+// bank-rb.js / bank-fio.js
+export function parseRb(pages);    // PageWords[] -> { header, txns }
+export function parseFio(pages);
+// banks.js
+export const BANKS;                // [{ name: "Raiffeisenbank", marks: [...], parse }, { name: "Fio banka", ... }]
+export function detectBank(page0); // -> { name, parse } or throw SkipError
+
+// cp1250.js
+export function encodeCp1250(s);   // -> Uint8Array, one byte per code point, unmappable -> 0x3F
+// gpc.js
+export const CURRENCY_CODES;
+export function acc16(account); export function counterAccount(account); // -> [counter16, bank4]
+export function ddmmyy(d); export function fit(s, n); export function cents(x); export function digits(s, n);
+export function money(x);          // int haléře -> "1 234.56" / "-1 234.56"
+export function gpcHeader(h, debit, credit); export function gpcItem(h, t);   // 128-char strings
+export function gpcFile(h, txns, debit, credit);  // -> Uint8Array (lines joined "\r\n" + final "\r\n", cp1250)
+
+// convert.js
+export function sortKey(name);     // -> [baseLower, isCopy(bool), stemLower]
+export function outNameFor(name);  // last extension replaced by ".gpc"
+export function isPdfName(name);   // suffix (pathlib rule) is ".pdf", case-insensitive; a bare ".pdf" is not a PDF
+export function convertPages(name, pages, seen /*Map*/);  // -> Result (throws nothing)
+export async function convertBatch(files /*{name, bytes}[]*/, loadPagesFn = loadPages, onResult = null); // -> Result[]
+export function summary(results);  // "Hotovo. Převedeno: 7, přeskočeno: 1, chyby: 0."
+
+// download.js
+export function uniqueNames(names);            // "a.gpc","a.gpc" -> "a.gpc","a (2).gpc"
+export function makeZip(files /*{name, bytes}[]*/);  // -> Uint8Array (fflate zipSync, level 0)
+export function zipName(date = new Date());    // "gpc-vypisy-2026-11-27.zip" (local date)
+export function downloadBytes(name, bytes, mime = "application/octet-stream");
+```
+
+`convertBatch`: keep names passing `isPdfName`, sort with `sortKey` (tuple compare:
+`cmpStr`, then `false < true`, then `cmpStr`), process sequentially with one `seen` map, call
+`onResult(result, index, total)` after each file. `loadPagesFn` is injectable so tests can feed
+`words.json` without pdf.js. A rejected `loadPagesFn` → `status "error"`, message
+`"PDF se nepodařilo přečíst: " + e.message`.
+
+`convertPages` = Python `convert()` after the PDF is open: `detectBank(pages[0])` → `parse(pages)` →
+duplicate check → totals check → `gpcFile`. `SkipError` → `"skip"`, any other exception → `"error"` with
+`e.message`. Keep the Python order: **the duplicate key is recorded before the totals check.**
+Duplicate key: `[bank, account, currency, number, y-m-d, y-m-d].join("|")`.
+
+Message texts (must match the Python strings):
+
+| case | text |
+|---|---|
+| ok `message` | `` `${name} → ${outName}  (${notes.join(", ")})` `` (two spaces before `(`) |
+| `notes` | bank, `` `${n} pohybů` ``, currency, `` `výpis č. ${number}` ``, `` `${fmtDate(from)}–${fmtDate(to)}` ``, `` `zůstatek ${money(opening)} → ${money(closing)}` ``, and if any txn has `fee`: `` `POZOR: u ${k} pohybů je vyplněn sloupec Poplatek, zkontrolujte` `` |
+| duplicate | `` `stejný výpis jako ${firstName} (duplicitní soubor)` `` |
+| unknown bank | `není to výpis z podporované banky (Raiffeisenbank, Fio banka)` |
+| no words on the first page (scan), skip | `PDF neobsahuje žádný text, pravděpodobně jde o sken.` (JS only) |
+| pdf.js `PasswordException` (matched by `error.name`), error | `PDF se nepodařilo přečíst: soubor je chráněný heslem, nejdřív ho uložte bez hesla.` (JS only) |
+| pdf.js `InvalidPDFException` (matched by `error.name`), error | `PDF se nepodařilo přečíst: soubor je poškozený nebo to není PDF.` (JS only) |
+| check failed | `` `načtené pohyby nesedí s výpisem (${problems.join("; ")}), soubor .gpc nevytvořen. Načteno pohybů: ${n}` `` with problems `` `výdaje ${money(debit)} místo ${money(h.debit)}` ``, `` `příjmy ${money(credit)} místo ${money(h.credit)}` ``, `konečný zůstatek nesedí`, `` `pohyby v jiné měně než účet: ${codes.join(", ")}` `` |
+
+### Python → JS porting rules (text.js, bank-*.js, gpc.js, convert.js)
+
+Port function by function, same order of operations, same constants. Traps:
+
+| Python | JS |
+|---|---|
+| `re.match(p, s)` | anchor with `^`. `re.fullmatch` → `^(?:p)$`. `re.search` → unanchored. Never the `m`/`g` flags unless needed. |
+| `\b` (Unicode-aware) | **do not use `\b`**. Write `(?<![\p{L}\p{N}_])` / `(?![\p{L}\p{N}_])` with the `u` flag, e.g. the `VS|KS|SS` patterns. |
+| `\d`, `.isdigit()` | ASCII `[0-9]` (statements contain ASCII digits only; documented deviation). |
+| `s[:1].isalpha()` | `/^\p{L}/u` |
+| `Decimal` | integer haléře. `toHal`: strip spaces and U+00A0, `,`→`.`, split sign / integer / 2 decimals, `sign*(int*100+dec)`. No `parseFloat`, no float sums. |
+| `sorted(..., key=(y, x0))`, `list.sort` | `Array.prototype.sort` with explicit comparator (stable in all targets). Never default `.sort()`. |
+| `min(a, key=f)` | first minimal element. `min((d1,"VS"),(d2,"KS"),(d3,"SS"))[1]`: on equal distance the alphabetically smaller label wins (KS < SS < VS). |
+| `rest.pop(0)` / `str.rpartition("-")` / `str.split(None, 1)` | `shift()` / last-index split / split on first whitespace run after trimming left. |
+| `s[:n].ljust(n)`, `zfill`, `[-n:]` | work on **code points** (`Array.from(s)`), pad with `" "` / `"0"`. `digits(s, n)` = `zfill(n)` then last `n`. |
+| `datetime.date`, `timedelta(days=1)`, `strftime("%d%m%y")` | `Date3`, `prevDay`, zero-padded manual formatting. No `Date` objects, no time zones. |
+| `"{:,.2f}".replace(",", " ")` | `money()`: sign, integer part grouped by 3 with spaces, `.`, 2 digits. |
+| `open(..., encoding="cp1250", errors="replace")` | `encodeCp1250` (§ below). |
+| `raise Skip` / other exceptions | `SkipError` / plain `Error`. Where Python would raise `IndexError`/`AttributeError` (no date word, regex did not match), throw `Error` explicitly instead of reading `undefined`. |
+| `x.lower()` in `sort_key` | `toLowerCase()`; compare with `cmpStr`. |
+| float thresholds (`<= 2.0`, `r1 + 2`, `r2 - 1.5`, `abs(...) <= 3`, `x0 - 3`, `- 70`, `* 0.55`, `* 0.5`) | identical literals and operators; JS numbers are the same IEEE doubles. |
+
+`detect_bank` uses `page.extract_text()` in Python. JS: `linesOf(pageWords(pages[0])).map(l => l.text).join("\n")`
+and the same `marks` substring test (all four marks survive word joining on the known layouts).
+
+**cp1250.js**: hard-code the 128-character table for bytes 0x80–0xFF, generated once with
+`python3 -c "print(repr(bytes(range(128,256)).decode('cp1250', errors='replace')))"` (the five undefined bytes
+0x81 0x83 0x88 0x90 0x98 come out as U+FFFD and must not be encodable). Encoder: code point < 0x80 → itself;
+found in table → 0x80 + index; otherwise (including U+FFFD) → 0x3F. Iterate by code point.
+
+**gpc.js**: 1:1 port of `acc16`, `counter_account`, `ddmmyy`, `fit`, `cents`, `digits`, `gpc_header`,
+`gpc_item`. Every line must be exactly 128 code points, else throw `Error`. Unknown currency → `"0000"`.
+
+## 2. Word extraction (pywords.js) and test harness
+
+The parsers depend on pdfplumber's exact word model, so pywords.js **emulates pdfminer chars + pdfplumber
+`extract_words(x_tolerance=1.5)`** from pdf.js glyph data. `getTextContent()` items are not enough: they give
+one box per cell, not per word. Validated reference implementation: Appendix A.
+
+### 2.1 Chars from the operator list
+
+Per page: `ol = await page.getOperatorList({ annotationMode: pdfjs.AnnotationMode.DISABLE })` (pdfminer
+ignores annotation appearances) and `styles = (await page.getTextContent({ disableNormalization: true })).styles`
+(only source of font `descent` in pdf.js 6; `commonObjs` fonts no longer expose it).
+
+Interpret `ol.fnArray/argsArray` with this state (all of it saved/restored as one object by `save`/`restore`):
+`ctm`, `tm`, `x`, `y`, `lineX`, `lineY`, `charSpacing`, `wordSpacing`, `hScale` (=1), `leading`, `rise`,
+`fontName`, `fontSize`, `fontDir` (±1), `fm0` (= `fontMatrix[0]`, default 0.001).
+Matrices are `[a,b,c,d,e,f]`, row-vector convention: `apply(m,x,y) = [x*a+y*c+e, x*b+y*d+f]`,
+`mul(m,n)` = "m then n".
+
+| op | effect |
+|---|---|
+| `save` / `restore` | push clone / pop |
+| `transform(m)` | `ctm = mul(m, ctm)` |
+| `paintFormXObjectBegin(matrix, bbox)` / `…End` | push; if matrix: `ctm = mul(matrix, ctm)` / pop |
+| `beginText` | `tm = identity; x = y = lineX = lineY = 0` |
+| `setTextMatrix(m)` | `tm = m; x = y = lineX = lineY = 0` |
+| `moveText(dx,dy)` | `x = lineX += dx; y = lineY += dy` |
+| `setLeadingMoveText(dx,dy)` | `leading = -dy`, then `moveText` |
+| `setLeading(l)` | `leading = -l` |
+| `nextLine` | `moveText(0, leading)` |
+| `setCharSpacing` / `setWordSpacing` / `setTextRise` | store |
+| `setHScale(v)` | `hScale = v / 100` |
+| `setFont(name, size)` | `fontName = name; fontSize = abs(size); fontDir = size < 0 ? -1 : 1; fm0 = commonObjs.get(name).fontMatrix?.[0] ?? 0.001` |
+| `showText(glyphs)` / `showSpacedText` | see below |
+| `nextLineShowText(g)` | `nextLine`, show |
+| `nextLineSetSpacingShowText(ws, cs, g)` | set both, `nextLine`, show |
+
+Matrix arguments arrive as 6 separate numbers **or** as one array-like (`argsArray[i][0]` is a typed array
+in 6.x for `setTextMatrix` and the form matrix): normalise with a helper. Ignore every other op.
+
+`show(glyphs)`: `M = mul(tm, ctm)`, `hs = hScale * fontDir`, `desc = (styles[fontName]?.descent ?? 0) * fontSize`,
+`upright = M[0]*M[3]*hScale > 0 && M[1]*M[2] <= 0`, `xo = 0`. For each element:
+- number `n` (TJ adjustment): `xo -= n * fontSize / 1000`
+- glyph `g`: `w = g.width * fontSize * fm0`;
+  `p0 = apply(M, x + xo*hs, y + rise + desc)`, `p1 = apply(M, x + (xo+w)*hs, y + rise + desc + fontSize)`;
+  char = `{ text: g.unicode, x0: min(p0x,p1x) - view[0], x1: max(p0x,p1x) - view[0], top: view[3] - max(p0y,p1y), upright }`;
+  `xo += w + ((g.isSpace ? wordSpacing : 0) + charSpacing) * fontDir`
+
+then `x += xo * hs`. `view = page.view`; `PageWords.width = view[2]-view[0]`, `height = view[3]-view[1]`.
+Fonts with `vertical === true`: mark chars `upright = false`.
+
+### 2.2 Chars → words (pdfplumber `WordExtractor`, defaults + `x_tolerance=1.5`, `y_tolerance=3`)
+
+1. Split chars, in content-stream order, into runs of consecutive equal `upright` (`itertools.groupby`).
+   Runs with `upright === false` produce no words (the parsers drop rotated text anyway).
+2. Per upright run, cluster into lines by `top`: sort the **distinct** tops; a new cluster starts when
+   `top > previousTop + 3` (chained, compares with the previous value, not the cluster start). Emit clusters
+   in ascending order; inside a cluster keep stream order, then stable-sort by `x0`.
+3. Walk the line. A char whose text is non-empty and all-whitespace per Python `str.isspace()`
+   (`[\t\n\v\f\r\x1c-\x1f \x85\xa0  -     　]`) ends the current word
+   and is discarded. Otherwise a new word starts when, against the **previous char of the word**:
+   `c.x0 < p.x0 || c.x0 > p.x1 + 1.5 || abs(c.top - p.top) > 3`.
+4. Word = `{ text: chars' text joined (ligatures ﬀ ﬃ ﬄ ﬁ ﬂ ﬆ ﬅ expanded to ff ffi ffl fi fl st st), x0: min x0, x1: max x1, top: min top }`.
+
+### 2.3 pdf-loader.js
+
+```js
+import * as pdfjs from "../../vendor/pdfjs/pdf.min.mjs";
+pdfjs.GlobalWorkerOptions.workerSrc = new URL("../../vendor/pdfjs/pdf.worker.min.mjs", import.meta.url).href;
+```
+
+The same two lines work in the browser (real module worker) and in Node (pdf.js falls back to importing the
+worker file in-process). `getDocument({ data: bytes.slice(), disableFontFace: true, useSystemFonts: false,
+isEvalSupported: false, useWorkerFetch: false, verbosity: 0 })`; never set `cMapUrl`, `standardFontDataUrl`
+or `wasmUrl` (no fetches). Pages sequentially 1..n, then `await loadingTask.destroy()`.
+Node prints three harmless `Warning:` lines at import (canvas / DOMMatrix / Path2D polyfills).
+
+### 2.4 Vendoring (tools/vendor.sh, idempotent)
+
+```
+npm pack pdfjs-dist@6.5.438   -> package/legacy/build/pdf.min.mjs, pdf.worker.min.mjs, package/LICENSE -> site/vendor/pdfjs/
+npm pack fflate@0.8.3         -> package/esm/browser.js -> site/vendor/fflate/fflate.js, package/LICENSE
+```
+
+Legacy build on purpose (older browsers, and it is the build that runs in Node). Expected sha256:
+`pdf.min.mjs` `522ad2c83bc8a0010e7f0cc60d0892b77c8d2bf2c9702dc12288311d94270f42`,
+`pdf.worker.min.mjs` `b4c8353ded0d88d2e2009574a29eb4e0c3ff7e942ecdf51ef5f71566a9667f31`.
+The script works in a temp dir, verifies the hashes, and writes `site/vendor/README.md`.
+
+### 2.5 Test harness (`node --test "tests/*.test.js"`, the command of `npm test`; a bare `tests/` fails on Node 22)
+
+- `tests/helpers.js`: `DATA = <repo>/test-data`, `hasPdfs`, `hasWords`, `hasExpected`, readers. Every test that
+  needs real data is declared `test(name, { skip: !hasX && "test-data chybí" }, fn)`, so CI (no test-data) is green.
+- `tools/dump_words.py <pdfDir> <out.json>`: pdfplumber dump → `test-data/words.json`,
+  `{ [pdfName]: [{ width, height, words: [{text,x0,x1,top}] }] }`, upright words only, pdfplumber order, unrounded floats.
+- `words.test.js` (real pdf.js → words vs `words.json`): per page same count, same texts in the same order,
+  `|Δx0|, |Δx1| ≤ 0.01`, `|Δtop| ≤ 0.15`.
+- `golden.test.js` (no pdf.js): `convertBatch` with `loadPagesFn = name => words.json[name]` → every
+  `expected/<stem>.gpc` byte-identical; `… (1).pdf` is `"skip"` with the duplicate message naming the original;
+  processing order equals the Python order.
+- `e2e.test.js` (the acceptance test): same assertions with the real `loadPages` on the PDF bytes.
+- Synthetic unit tests (always run, invented data): `cp1250`, `gpc`, `text`, `convert` (sortKey order,
+  duplicate, totals mismatch, unknown bank, D1), `charsToWords`, `zip`.
+
+## 3. UI behaviour
+
+One page, Czech (`<html lang="cs">`), system font stack, light, sober; no framework, no external assets.
+
+- **Header**: `Převod bankovních výpisů z PDF do GPC`; under it `Raiffeisenbank a Fio banka. Soubory se
+  zpracují jen ve vašem prohlížeči, nikam se neodesílají.`
+- **Drop zone**: `Přetáhněte sem PDF výpisy` + button `Vybrat soubory…` (hidden `<input type=file multiple
+  accept=".pdf,application/pdf">`; the button is the keyboard path). Highlight on dragover; prevent the browser
+  from opening a file dropped anywhere on the page.
+- **Batch (one-shot)**: a batch is the files of one drop or one selection. Nothing carries over to the next
+  batch: no accumulated list, no re-conversion of earlier files. The PDFs of a batch go to **one** `convertBatch`
+  call, so ordering and duplicate detection cover that batch only. Non-PDF files of the batch are only counted, in
+  the note `Vynecháno souborů, které nejsou PDF: N`. A drop with no PDF at all leaves the page in START and shows
+  the note. `isPdfName` decides what is a PDF (a bare `.pdf` is not).
+- **States** (one page, exactly one of them):
+  - START: the drop zone (`Přetáhněte sem PDF výpisy`, button `Vybrat soubory…`) and nothing else besides header,
+    help and footer (plus the note after a drop without PDF).
+  - CONVERTING: starts with a drop or selection that has at least one PDF. The drop zone is hidden (not only
+    disabled). Progress line `Převádím… 2 / 5`, updated after each file via `onResult`. Drops are ignored.
+  - DONE: summary line, warning banner when applicable, results table of this batch, `Stáhnout vše (ZIP)` when
+    two or more files are OK, and `Převést další soubory`. The drop zone stays hidden and drops are ignored until
+    `Převést další soubory` is pressed.
+  - `Převést další soubory` clears the batch and returns to START; focus goes to `Vybrat soubory…`.
+  - Focus moves to the summary line when the page enters CONVERTING and DONE (the summary line has no ring; it is
+    not a control). The summary line is the polite live region for progress and completion.
+- **Drops in every state**: `dragover` and `drop` are prevented at `document` level, so a dropped PDF never opens
+  in the browser. Only START accepts files: on the drop zone, with `dropEffect` `copy`; everywhere else the
+  drop is ignored.
+- **Results table** (`Soubor | Stav | Podrobnosti | Stáhnout`), rows in processing order:
+  - `OK` (green badge): details = `notes.join(" · ")`; button `Stáhnout .gpc`.
+  - `PŘESKOČENO` (grey badge): details = message. `CHYBA` (red badge): details = message.
+  - Badges carry text, never colour alone.
+- **Summary** (`aria-live="polite"`): `summary(results)`. If any CHYBA or a result with `missingValue`:
+  `U některých výpisů nesedí kontrola, nešlo je přečíst nebo jim v PDF chybí potřebný údaj.
+  Soubor .gpc pro ně nevznikl, zpracujte je ručně.`
+- **Startup notice**: `<p id="startup-notice">` in `index.html` is visible by default (JavaScript did not start:
+  update the browser to current Chrome, Edge, Firefox or Safari). `app.js` hides it as its first action.
+- **Downloads**: each OK row has its own `Stáhnout .gpc` button (single file named `outName`). With two or
+  more OK files, `Stáhnout vše (ZIP)` is the primary action and the row buttons are secondary. With exactly one OK
+  file, its row button is the primary action and there is no ZIP. ZIP → `zipName()` containing all OK files of the
+  batch at the root, names passed through `uniqueNames`. Downloads use `URL.createObjectURL` + temporary
+  `<a download>`, revoked afterwards.
+- **Help** (`<details>`, `Poznámky`): description max. 20 characters; foreign IBAN and card payments have
+  zeros as counter-account; file encoding Windows-1250; a statement saved twice is converted once; when the
+  totals do not match no file is produced.
+- **Footer**: app version (`APP_VERSION` constant), link to the GitHub repository.
+- **Accessibility**: real `<button>`s, visible focus, `th scope`, AA contrast, layout usable at 360 px width.
+- **Privacy guard** in `index.html`:
+  `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self';
+  style-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'">`.
+  (A meta CSP does not bind the worker; the worker makes no requests because no fetch URLs are configured.
+  WP8 confirms zero network requests after load in DevTools.)
+- Must be opened over http(s) (ES modules do not load from `file://`). Local: `python3 -m http.server 8000 -d site`.
+
+## 4. Deployment
+
+- Pages source = **GitHub Actions**; `.github/workflows/pages.yml`: on push to `main` (+ `workflow_dispatch`):
+  job `test` (Node 22, `node --test "tests/*.test.js"`) → job `deploy` (`actions/configure-pages`,
+  `actions/upload-pages-artifact` with `path: site`, `actions/deploy-pages`); top-level permissions `contents: read`; the
+  `deploy` job alone adds `pages: write`, `id-token: write` (`test` needs only `contents: read`). Enable once: `gh api -X POST repos/Jirijancik/gpc-prevodnik/pages -f build_type=workflow`.
+- Only `site/` is published; `reference/`, `tests/`, `docs/` are not. `site/.nojekyll` is kept so a switch to
+  branch deployment would still serve the files untouched.
+- URL `https://jirijancik.github.io/gpc-prevodnik/`: works because every URL is relative and the worker is
+  resolved from `import.meta.url`.
+- Pages caches for about 10 minutes; after a release colleagues may need one reload.
+
+## 5. Work packages
+
+Waves: **A** = WP1. **B** (parallel after A) = WP2, WP3, WP4, WP6, WP7, WP9. **C** (after WP3 + WP4) = WP5.
+**D** (after everything) = WP8. No two packages own the same file.
+
+| # | Label | Owns | Depends on |
+|---|---|---|---|
+| WP1 | AVERAGE | `package.json`, `tools/vendor.sh`, `tools/dump_words.py`, `site/vendor/**`, `site/.nojekyll`, `tests/helpers.js` | none |
+| WP2 | HARD | `site/src/core/pywords.js`, `pdf-loader.js`, `tests/words.test.js`, `tests/charsToWords.test.js` | WP1 |
+| WP3 | AVERAGE | `site/src/core/errors.js`, `text.js`, `tests/text.test.js` | WP1 |
+| WP4 | AVERAGE | `site/src/core/cp1250.js`, `gpc.js`, `tests/cp1250.test.js`, `tests/gpc.test.js` | WP1 |
+| WP5 | HARD | `site/src/core/bank-rb.js`, `bank-fio.js`, `banks.js`, `convert.js`, `tests/golden.test.js`, `tests/convert.test.js` | WP3, WP4 |
+| WP6 | AVERAGE | `site/src/ui/download.js`, `tests/zip.test.js` | WP1 |
+| WP7 | AVERAGE | `site/index.html`, `site/css/app.css`, `site/src/ui/app.js` | contracts only (§1, §3) |
+| WP8 | HARD | `tests/e2e.test.js`, `.github/workflows/pages.yml`; may make minimal fixes in any file | all |
+| WP9 | AVERAGE | `README.md` | none |
+
+**WP1 Scaffold.** `package.json` = `{ "name": "gpc-prevodnik", "private": true, "type": "module", "scripts":
+{ "test": "node --test \"tests/*.test.js\"", "serve": "python3 -m http.server 8000 -d site" } }`. `vendor.sh` and
+`dump_words.py` per §2.4/§2.5; `helpers.js` per §2.5. *Accept:* hashes match; `test-data/words.json` exists with
+8 keys; `node --test "tests/*.test.js"` exits 0.
+
+**WP2 Words.** Implement §2.1–2.3 (Appendix A is the validated starting point). *In:* PDF bytes. *Out:*
+`PageWords[]`. *Accept:* `words.test.js` green on all 8 PDFs with the §2.5 tolerances, using the vendored
+**min** builds; `charsToWords.test.js` covers: space split, gap > 1.5 split, gap ≤ 1.5 merge, backwards x
+split, chained line clustering (tops 0, 2.5, 5 = one line), rotated run produces nothing, ligature expansion.
+
+**WP3 Text helpers.** Port `to_dec`, `to_date`, `lines_of`, `page_words` (with D1), `col_text`,
+`table_words`, `find_value`, `account_complete`, the constants, plus `prevDay`, `fmtDate`, `cmpStr`.
+*Accept:* `text.test.js`: `toHal` on `"0.00"`, `"-0,05"`, `"1 234 567.89"`, NBSP input; `toDate` rejects
+`31. 2. 2025`; `prevDay` over month/year/leap boundaries; `linesOf` clustering against the first word of the
+line with tol 2.0 and stable x order; `tableWords` column index = count of bounds ≤ x0, page offset 10000,
+`top < y < bottom - 1`; `findValue` throws `SkipError`.
+
+**WP4 Encoding + GPC.** §1 cp1250 and gpc. *Accept:* `cp1250.test.js`: all Czech letters, `€` → 0x80,
+`„` `“` `–`, unmappable (`ñ`, an emoji, U+FFFD) → `?`, astral char = one `?`;
+cross-check the table against `new TextDecoder("windows-1250")` for every byte except the five undefined.
+`gpc.test.js`: hand-computed 128-char lines for an invented header and three invented transactions (domestic
+with prefix, CZ IBAN, foreign IBAN), negative opening balance, `money()` cases, CRLF + trailing CRLF.
+
+**WP5 Readers + pipeline.** Port `rb_*`, `fio_*`, `BANKS`/`detect_bank`, `convert`, `sort_key`, `main`'s loop
+per §1. Works purely on `PageWords[]`; develop against `test-data/words.json`, pdf.js not needed.
+*Accept:* `golden.test.js` green (7 files byte-identical, 1 duplicate skip, order); `convert.test.js` with
+synthetic `PageWords` built in the test: unknown bank → skip, totals mismatch → error text, duplicate → skip
+text, `sortKey` puts `x.pdf` before `x (1).pdf` and orders case-insensitively.
+
+**WP6 Download + ZIP.** §1 signatures; `import { zipSync } from "../../vendor/fflate/fflate.js"`, level 0,
+`downloadBytes` is the only function touching the DOM. *Accept:* `zip.test.js`: `makeZip` → `unzipSync`
+round-trip incl. a name with Czech letters; `uniqueNames`; `zipName(new Date(2026, 10, 27))`.
+
+**WP7 Page.** §3 exactly, texts verbatim. `app.js` imports only `convertBatch`, `isPdfName`, `summary` from
+`../core/convert.js` and `download.js`; reads files with `new Uint8Array(await file.arrayBuffer())`. No inline
+scripts or styles (CSP). *Accept:* HTML validates; no `innerHTML` with file-derived text (use `textContent`);
+keyboard-only flow works once WP8 runs it.
+
+**WP8 Integration.** `e2e.test.js` (§2.5) green; serve `site/` locally and verify in a browser: mixed drop of
+all 8 test PDFs gives 7 OK + 1 PŘESKOČENO, single download and ZIP produce files identical to
+`test-data/expected`, a second batch and `Převést další soubory` behave per §3, a non-statement PDF and a corrupt file give
+PŘESKOČENO/CHYBA without breaking the batch, console clean under the CSP, zero network requests after load.
+Writes `pages.yml`. Reports every fix made outside its own files.
+
+**WP9 README.** Czech user section (what it does, supported banks, link, the notes from §3 help), developer
+section (layout, `npm test`, `npm run serve`, how to obtain `test-data` and `words.json`, vendoring, adding a
+bank = new `bank-*.js` + entry in `BANKS` + golden files), the privacy statement, the no-real-data rule.
+
+## 6. Risks and their tests
+
+| Risk | Detected by |
+|---|---|
+| pdf.js glyph positions / text differ from pdfminer on some font (kerning arrays, Type3, CID without ToUnicode) | `words.test.js` per page; on unseen PDFs the totals check turns most misreads into CHYBA |
+| Fio `top` differs by ≤ 0.048 pt (pdf.js reads descent from the font file, pdfminer from the descriptor); a value within that distance of a threshold could flip a row decision | `e2e.test.js` (byte-identical through real pdf.js) + `golden.test.js` (through Python words) both green |
+| pdf.js update changes operator-list shapes or font fields | pinned version + sha256 in `vendor.sh`; `words.test.js` |
+| Porting slips (regex anchoring, `\b`, sort stability, tie-breaks, code-point slicing) | `golden.test.js` byte comparison; `text`/`gpc` unit tests |
+| Money rounding | integers only; `gpc.test.js`, totals check |
+| cp1250 table typo | `cp1250.test.js` cross-check against `TextDecoder` |
+| Real data leaks into the public repo | `.gitignore` (`test-data/`, `*.pdf`, `*.gpc`); review step greps the tree for account numbers / names from `test-data` before the first push |
+| Minified vendor build behaves differently in Node vs browser | WP2 runs on the min builds; WP8 browser check |
+| Stale cache after a release | version in footer; note in README |
+| CSP blocks something pdf.js needs | WP8 browser check with console open |
+
+## 7. Decisions for the orchestrator
+
+- **D1 (recommended: yes).** The Python `page_words` drops words with `x0 > 0.95 × page width`. It was meant
+  for Raiffeisen's vertical margin text, which the `upright` filter already removes. On Fio it would drop a
+  right-aligned credit under 10 Kč (e.g. `5,00`, x0 ≈ 565.4 > 565.25), so that statement would fail the totals
+  check. The JS `pageWords` omits this filter; test outputs are unaffected (verified: the only upright words
+  beyond the limit in the 8 PDFs are the unused `Kč` column label and one `k`). Patch the Python reference the
+  same way so both stay equivalent.
+- **D2.** Deploy from `site/` with the Actions workflow (recommended) or serve the repo root from the branch.
+- **D3.** Repository licence (MIT suggested); vendored pdf.js is Apache-2.0, fflate MIT.
+- **D4.** The project root currently contains copied session files with real data (`make_gpc.py` has typed-in
+  transactions, plus `pro_ucetni*`, `*.gpc`). Move them out or ignore them before `git init`; `make_gpc.py`
+  is **not** covered by the current `.gitignore`.
+
+## Appendix A: validated word-extraction reference
+
+Ran against all 8 test PDFs (see §0). WP2 may restructure it; the arithmetic must stay.
+
+```js
+const mul = (m, n) => [m[0]*n[0]+m[1]*n[2], m[0]*n[1]+m[1]*n[3], m[2]*n[0]+m[3]*n[2], m[2]*n[1]+m[3]*n[3],
+                       m[4]*n[0]+m[5]*n[2]+n[4], m[4]*n[1]+m[5]*n[3]+n[5]];
+const apply = (m, x, y) => [x*m[0]+y*m[2]+m[4], x*m[1]+y*m[3]+m[5]];
+const arr6 = a => a.length === 1 ? Array.from({ length: 6 }, (_, i) => a[0][i]) : Array.from(a).slice(0, 6);
+
+async function pageChars(pdfjs, page) {
+  const OPS = pdfjs.OPS;
+  const ol = await page.getOperatorList({ annotationMode: pdfjs.AnnotationMode.DISABLE });
+  const { styles } = await page.getTextContent({ disableNormalization: true });
+  const view = page.view, stack = [], chars = [];
+  let s = { ctm: [1,0,0,1,0,0], tm: [1,0,0,1,0,0], x: 0, y: 0, lineX: 0, lineY: 0,
+            cs: 0, ws: 0, hs: 1, leading: 0, rise: 0, font: null, size: 0, dir: 1, fm0: 0.001 };
+  const moveText = (dx, dy) => { s.x = s.lineX += dx; s.y = s.lineY += dy; };
+  const show = glyphs => {
+    const desc = (styles[s.font]?.descent ?? 0) * s.size, M = mul(s.tm, s.ctm), hs = s.hs * s.dir;
+    const upright = M[0] * M[3] * s.hs > 0 && M[1] * M[2] <= 0;
+    let xo = 0;
+    for (const g of glyphs) {
+      if (typeof g === "number") { xo -= g * s.size / 1000; continue; }
+      const w = g.width * s.size * s.fm0;
+      const p0 = apply(M, s.x + xo * hs, s.y + s.rise + desc);
+      const p1 = apply(M, s.x + (xo + w) * hs, s.y + s.rise + desc + s.size);
+      chars.push({ text: g.unicode, x0: Math.min(p0[0], p1[0]) - view[0], x1: Math.max(p0[0], p1[0]) - view[0],
+                   top: view[3] - Math.max(p0[1], p1[1]), upright });
+      xo += w + ((g.isSpace ? s.ws : 0) + s.cs) * s.dir;
+    }
+    s.x += xo * hs;
+  };
+  for (let i = 0; i < ol.fnArray.length; i++) {
+    const a = ol.argsArray[i];
+    switch (ol.fnArray[i]) {
+      case OPS.save: stack.push({ ...s }); break;
+      case OPS.restore: if (stack.length) s = stack.pop(); break;
+      case OPS.transform: s.ctm = mul(arr6(a), s.ctm); break;
+      case OPS.paintFormXObjectBegin: stack.push({ ...s }); if (a[0]) s.ctm = mul(arr6([a[0]]), s.ctm); break;
+      case OPS.paintFormXObjectEnd: if (stack.length) s = stack.pop(); break;
+      case OPS.beginText: s.tm = [1,0,0,1,0,0]; s.x = s.y = s.lineX = s.lineY = 0; break;
+      case OPS.setTextMatrix: s.tm = arr6(a); s.x = s.y = s.lineX = s.lineY = 0; break;
+      case OPS.moveText: moveText(a[0], a[1]); break;
+      case OPS.setLeadingMoveText: s.leading = -a[1]; moveText(a[0], a[1]); break;
+      case OPS.setLeading: s.leading = -a[0]; break;
+      case OPS.nextLine: moveText(0, s.leading); break;
+      case OPS.setCharSpacing: s.cs = a[0]; break;
+      case OPS.setWordSpacing: s.ws = a[0]; break;
+      case OPS.setHScale: s.hs = a[0] / 100; break;
+      case OPS.setTextRise: s.rise = a[0]; break;
+      case OPS.setFont: s.font = a[0]; s.size = Math.abs(a[1]); s.dir = a[1] < 0 ? -1 : 1;
+                        s.fm0 = page.commonObjs.get(a[0]).fontMatrix?.[0] ?? 0.001; break;
+      case OPS.showText: case OPS.showSpacedText: show(a[0]); break;
+      case OPS.nextLineShowText: moveText(0, s.leading); show(a[0]); break;
+      case OPS.nextLineSetSpacingShowText: s.ws = a[0]; s.cs = a[1]; moveText(0, s.leading); show(a[2]); break;
+    }
+  }
+  return chars;
+}
+```
+
+`charsToWords` follows §2.2 literally (the spike's version: groupby `upright` → distinct-top chained
+clustering → stable x sort → split on whitespace char / `x0 < p.x0` / `x0 > p.x1 + 1.5` / `|Δtop| > 3`).
