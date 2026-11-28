@@ -88,6 +88,14 @@ export function convertPages(name, pages, seen) {
     if (debit !== h.debit) problems.push(`výdaje ${money(debit)} místo ${money(h.debit)}`);
     if (credit !== h.credit) problems.push(`příjmy ${money(credit)} místo ${money(h.credit)}`);
     if (h.opening + credit - debit !== h.closing) problems.push("konečný zůstatek nesedí");
+    // the statement's own item counts (Česká spořitelna), when the reader found them
+    if (h.countDebit !== undefined && h.countDebit !== null) {
+      const nDebit = txns.filter((t) => t.amount < 0).length;
+      const nCredit = txns.length - nDebit;
+      if (nDebit !== h.countDebit || nCredit !== h.countCredit) {
+        problems.push(`počet pohybů ${nDebit} výdajů a ${nCredit} příjmů místo ${h.countDebit} a ${h.countCredit}`);
+      }
+    }
     const odd = txns.filter((t) => t.currency !== cur).map((t) => t.code);
     if (odd.length) problems.push("pohyby v jiné měně než účet: " + odd.join(", "));
     if (problems.length) {

@@ -13,7 +13,7 @@
   <div class="page">
     <header class="intro">
       <h1>Převod bankovních výpisů z PDF do GPC</h1>
-      <p class="lead">Raiffeisenbank a Fio banka. Soubory se zpracují jen ve vašem prohlížeči, nikam se neodesílají.</p>
+      <p class="lead">Raiffeisenbank, Fio banka a Česká spořitelna. Soubory se zpracují jen ve vašem prohlížeči, nikam se neodesílají.</p>
     </header>
 
     <main>
@@ -56,6 +56,10 @@
           <li>Soubory .gpc jsou v kódování Windows-1250.</li>
           <li>Stejný výpis uložený dvakrát se převede jen jednou, druhý soubor se přeskočí.</li>
           <li>Pokud se součty pohybů neshodují s údaji na výpisu, soubor .gpc se nevytvoří.</li>
+          <li>U výpisů České spořitelny chybí ID pohybu, proto je číslo dokladu v souboru GPC složené z roku, čísla výpisu a pořadí pohybu na výpisu (2 + 3 + 4 číslice).</li>
+          <li>U výpisů České spořitelny kontroluje převodník kromě součtů i počet pohybů, pokud ho výpis uvádí.</li>
+          <li>U výpisů České spořitelny se symbol delší než 4 číslice v řádku konstantního symbolu bere jako specifický symbol. Krátký specifický symbol u platby bez konstantního symbolu od konstantního rozlišit nejde a uloží se jako konstantní.</li>
+          <li>U výpisů České spořitelny se u plateb kartou a výběrů z bankomatu jako popis použije místo a název obchodníka z výpisu, datum valuty je datum transakce.</li>
         </ul>
       </details>
     </main>

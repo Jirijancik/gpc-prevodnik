@@ -119,8 +119,11 @@ test("parseFio reads the invented Fio statement, including a credit beyond 0.95 
   assert.equal(r.status, "ok", r.message);
 });
 
-test("detectBank: registry, both banks, unknown bank -> SkipError", () => {
-  assert.deepEqual(BANKS.map((b) => b.name), ["Raiffeisenbank", "Fio banka"]);
+test("detectBank: registry in the Python order, RB and Fio, unknown bank -> SkipError", () => {
+  assert.deepEqual(BANKS.map((b) => b.name), ["Raiffeisenbank", "Fio banka", "Česká spořitelna"]);
+  assert.deepEqual(BANKS.map((b) => [...b.marks]), [
+    ["RZBCCZPP", "Raiffeisenbank a.s."], ["FIOBCZPP", "Fio banka, a.s."], ["GIBACZPX", "Česká spořitelna, a.s."],
+  ]);
   assert.equal(detectBank(rbPages()[0]).name, "Raiffeisenbank");
   assert.equal(detectBank(rbPages()[0]).parse, parseRb);
   assert.equal(detectBank(fioPages()[0]).name, "Fio banka");
@@ -149,7 +152,7 @@ test("convertPages: unknown bank -> skip with the Python text", () => {
   const r = convertPages("jine.pdf", [page([[20, at(20, "Nějaký dokument")]])], new Map());
   assert.deepEqual(r, {
     name: "jine.pdf", status: "skip",
-    message: "není to výpis z podporované banky (Raiffeisenbank, Fio banka)",
+    message: "není to výpis z podporované banky (Raiffeisenbank, Fio banka, Česká spořitelna)",
   });
 });
 

@@ -1,6 +1,6 @@
 # gpc-prevodnik: architecture
 
-Browser port of `reference/vypisy_pdf_na_gpc.py` (Raiffeisenbank + Fio PDF statements → GPC/ABO files).
+Browser port of `reference/vypisy_pdf_na_gpc.py` (Raiffeisenbank + Fio + Česká spořitelna PDF statements → GPC/ABO files).
 Static site on GitHub Pages, no server, no build step, nothing to install. The Python script stays in the
 repo as the behavioural reference: **when this document and the Python disagree, the Python wins**, except
 for the deviations listed in §7.
@@ -31,6 +31,7 @@ site/                         the ONLY folder deployed to Pages
     pywords.js      pdf.js page -> pdfplumber-compatible words (the risky part)
     bank-rb.js      Raiffeisenbank reader (port of rb_*)
     bank-fio.js     Fio reader (port of fio_*)
+    bank-cs.js      Česká spořitelna reader (port of cs_*; the "Česká spořitelna" section of reference/vypisy_pdf_na_gpc.py)
     banks.js        BANKS registry + detectBank
     cp1250.js       Windows-1250 encoder
     gpc.js          074/075 line writer, file bytes
@@ -47,7 +48,7 @@ tools/              vendor.sh, dump_words.py
 reference/          vypisy_pdf_na_gpc.py (do not edit except decision D1)
 docs/ARCHITECTURE.md
 .github/workflows/pages.yml
-package.json  README.md  .gitignore
+package.json  README.md  LICENSE  .gitignore
 ```
 
 ### Data shapes
@@ -66,7 +67,8 @@ package.json  README.md  .gitignore
 { account: "1234567890/2010", currency: "CZK", name: string,
   opening: int, closing: int,          // signed
   credit: int, debit: int,             // >= 0
-  number: int, dateFrom: Date3, dateTo: Date3 }
+  number: int, dateFrom: Date3, dateTo: Date3,
+  countDebit?: int, countCredit?: int }  // Česká spořitelna only, when the statement prints its item count
 // Txn
 { posted: Date3, valuta: Date3, amount: int /*signed*/, currency: string, fee: string,
   account: string /* "" | "123-456/0100" | IBAN */, vs: string, ks: string, ss: string,
@@ -105,11 +107,12 @@ export async function loadPages(bytes /*Uint8Array*/);   // -> PageWords[]; dest
 export async function extractPageWords(pdfjs, page);     // -> PageWords
 export function charsToWords(chars, xTol = 1.5, yTol = 3); // pure; chars: {text,x0,x1,top,upright}[] -> Word[]
 
-// bank-rb.js / bank-fio.js
+// bank-rb.js / bank-fio.js / bank-cs.js
 export function parseRb(pages);    // PageWords[] -> { header, txns }
 export function parseFio(pages);
+export function parseCs(pages);
 // banks.js
-export const BANKS;                // [{ name: "Raiffeisenbank", marks: [...], parse }, { name: "Fio banka", ... }]
+export const BANKS;                // [{ name: "Raiffeisenbank", marks: [...], parse }, { name: "Fio banka", ... }, { name: "Česká spořitelna", ... }]
 export function detectBank(page0); // -> { name, parse } or throw SkipError
 
 // cp1250.js
@@ -155,11 +158,12 @@ Message texts (must match the Python strings):
 | ok `message` | `` `${name} → ${outName}  (${notes.join(", ")})` `` (two spaces before `(`) |
 | `notes` | bank, `` `${n} pohybů` ``, currency, `` `výpis č. ${number}` ``, `` `${fmtDate(from)}–${fmtDate(to)}` ``, `` `zůstatek ${money(opening)} → ${money(closing)}` ``, and if any txn has `fee`: `` `POZOR: u ${k} pohybů je vyplněn sloupec Poplatek, zkontrolujte` `` |
 | duplicate | `` `stejný výpis jako ${firstName} (duplicitní soubor)` `` |
-| unknown bank | `není to výpis z podporované banky (Raiffeisenbank, Fio banka)` |
+| unknown bank | `není to výpis z podporované banky (Raiffeisenbank, Fio banka, Česká spořitelna)` |
 | no words on the first page (scan), skip | `PDF neobsahuje žádný text, pravděpodobně jde o sken.` (JS only) |
 | pdf.js `PasswordException` (matched by `error.name`), error | `PDF se nepodařilo přečíst: soubor je chráněný heslem, nejdřív ho uložte bez hesla.` (JS only) |
 | pdf.js `InvalidPDFException` (matched by `error.name`), error | `PDF se nepodařilo přečíst: soubor je poškozený nebo to není PDF.` (JS only) |
-| check failed | `` `načtené pohyby nesedí s výpisem (${problems.join("; ")}), soubor .gpc nevytvořen. Načteno pohybů: ${n}` `` with problems `` `výdaje ${money(debit)} místo ${money(h.debit)}` ``, `` `příjmy ${money(credit)} místo ${money(h.credit)}` ``, `konečný zůstatek nesedí`, `` `pohyby v jiné měně než účet: ${codes.join(", ")}` `` |
+| check failed | `` `načtené pohyby nesedí s výpisem (${problems.join("; ")}), soubor .gpc nevytvořen. Načteno pohybů: ${n}` `` with problems `` `výdaje ${money(debit)} místo ${money(h.debit)}` ``, `` `příjmy ${money(credit)} místo ${money(h.credit)}` ``, `konečný zůstatek nesedí`, `` `počet pohybů ${nDebit} výdajů a ${nCredit} příjmů místo ${h.countDebit} a ${h.countCredit}` `` (only when `h.countDebit` is set; `nCredit` = all items minus debits), `` `pohyby v jiné měně než účet: ${codes.join(", ")}` `` |
+| ČS reader, error | `` `pohyb č. ${seq}: nečekaná poloha symbolu na výpisu` ``, `` `pohyb č. ${seq}: symbol delší než 4 číslice v řádku konstantního symbolu` ``, `` `pohyb č. ${seq}: pokračuje na další straně, to převodník neumí` `` |
 
 ### Python → JS porting rules (text.js, bank-*.js, gpc.js, convert.js)
 
@@ -301,7 +305,7 @@ The script works in a temp dir, verifies the hashes, and writes `site/vendor/REA
 
 One page, Czech (`<html lang="cs">`), system font stack, light, sober; no framework, no external assets.
 
-- **Header**: `Převod bankovních výpisů z PDF do GPC`; under it `Raiffeisenbank a Fio banka. Soubory se
+- **Header**: `Převod bankovních výpisů z PDF do GPC`; under it `Raiffeisenbank, Fio banka a Česká spořitelna. Soubory se
   zpracují jen ve vašem prohlížeči, nikam se neodesílají.`
 - **Drop zone**: `Přetáhněte sem PDF výpisy` + button `Vybrat soubory…` (hidden `<input type=file multiple
   accept=".pdf,application/pdf">`; the button is the keyboard path). Highlight on dragover; prevent the browser
@@ -341,7 +345,12 @@ One page, Czech (`<html lang="cs">`), system font stack, light, sober; no framew
   `<a download>`, revoked afterwards.
 - **Help** (`<details>`, `Poznámky`): description max. 20 characters; foreign IBAN and card payments have
   zeros as counter-account; file encoding Windows-1250; a statement saved twice is converted once; when the
-  totals do not match no file is produced.
+  totals do not match no file is produced. Česká spořitelna notes: no transaction ID, so the document number is
+  year, statement number and item order (`"{:02d}{:03d}{:04d}"` of end-date year % 100, number % 1000, order);
+  item count checked when the statement prints it; card and ATM payments: description is place and merchant,
+  value date is the transaction date; a symbol longer than 4 digits in the constant-symbol row is the specific
+  symbol (ČS drops empty rows), a short specific symbol on a transfer without a constant symbol cannot be told
+  apart and is stored as the constant symbol; a transaction whose rows continue on the next page is CHYBA.
 - **Footer**: app version (`APP_VERSION` constant), link to the GitHub repository.
 - **Accessibility**: real `<button>`s, visible focus, `th scope`, AA contrast, layout usable at 360 px width.
 - **Privacy guard** in `index.html`:
@@ -452,7 +461,7 @@ bank = new `bank-*.js` + entry in `BANKS` + golden files), the privacy statement
   beyond the limit in the 8 PDFs are the unused `Kč` column label and one `k`). Patch the Python reference the
   same way so both stay equivalent.
 - **D2.** Deploy from `site/` with the Actions workflow (recommended) or serve the repo root from the branch.
-- **D3.** Repository licence (MIT suggested); vendored pdf.js is Apache-2.0, fflate MIT.
+- **D3.** Repository licence: MIT (`LICENSE`); vendored pdf.js is Apache-2.0, fflate MIT.
 - **D4.** The project root currently contains copied session files with real data (`make_gpc.py` has typed-in
   transactions, plus `pro_ucetni*`, `*.gpc`). Move them out or ignore them before `git init`; `make_gpc.py`
   is **not** covered by the current `.gitignore`.

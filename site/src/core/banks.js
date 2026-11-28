@@ -3,11 +3,15 @@ import { SkipError } from "./errors.js";
 import { linesOf, pageWords } from "./text.js";
 import { parseRb } from "./bank-rb.js";
 import { parseFio } from "./bank-fio.js";
+import { parseCs } from "./bank-cs.js";
 
 // name, marks found on page 1, reader (PageWords[] -> { header, txns })
 export const BANKS = Object.freeze([
   Object.freeze({ name: "Raiffeisenbank", marks: Object.freeze(["RZBCCZPP", "Raiffeisenbank a.s."]), parse: parseRb }),
   Object.freeze({ name: "Fio banka", marks: Object.freeze(["FIOBCZPP", "Fio banka, a.s."]), parse: parseFio }),
+  Object.freeze({
+    name: "Česká spořitelna", marks: Object.freeze(["GIBACZPX", "Česká spořitelna, a.s."]), parse: parseCs,
+  }),
 ]);
 
 // page0: PageWords of page 1 -> { name, parse }, or SkipError for an unsupported statement.
