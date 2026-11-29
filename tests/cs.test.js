@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { CASES } from "./csstatements.js";
 import { parseCs } from "../site/src/core/bank-cs.js";
-import { detectBank } from "../site/src/core/banks.js";
+import { detectBanks } from "../site/src/core/banks.js";
 import { convertPages } from "../site/src/core/convert.js";
 
 const d3 = (y, m, d) => ({ y, m, d });
@@ -169,10 +169,10 @@ test("every ČS case has a Python expectation", () => {
   assert.deepEqual(Object.keys(EXPECTED), Object.keys(CASES));
 });
 
-test("detectBank recognises the invented ČS statement", () => {
-  const b = detectBank(CASES[FULL][0]);
-  assert.equal(b.name, "Česká spořitelna");
-  assert.equal(b.parse, parseCs);
+test("detectBanks recognises the invented ČS statement", () => {
+  const found = detectBanks(CASES[FULL][0]);
+  assert.deepEqual(found.map((b) => b.name), ["Česká spořitelna"]);
+  assert.equal(found[0].parse, parseCs);
 });
 
 for (const [name, pages] of Object.entries(CASES)) {

@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { CASES } from "./ucstatements.js";
 import { parseUc } from "../site/src/core/bank-uc.js";
-import { detectBank } from "../site/src/core/banks.js";
+import { detectBanks } from "../site/src/core/banks.js";
 import { convertPages } from "../site/src/core/convert.js";
 import { SkipError } from "../site/src/core/errors.js";
 
@@ -295,10 +295,10 @@ test("every UC case has a Python expectation", () => {
   assert.deepEqual(Object.keys(EXPECTED), Object.keys(CASES));
 });
 
-test("detectBank recognises the invented UniCredit statement", () => {
-  const b = detectBank(CASES[FULL][0]);
-  assert.equal(b.name, "UniCredit Bank");
-  assert.equal(b.parse, parseUc);
+test("detectBanks recognises the invented UniCredit statement", () => {
+  const found = detectBanks(CASES[FULL][0]);
+  assert.deepEqual(found.map((b) => b.name), ["UniCredit Bank"]);
+  assert.equal(found[0].parse, parseUc);
 });
 
 for (const [name, pages] of Object.entries(CASES)) {

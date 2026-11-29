@@ -3,7 +3,7 @@
 import { SkipError } from "./errors.js";
 import { cmpStr, fmtDate, pyRe } from "./text.js";
 import { gpcFile, money } from "./gpc.js";
-import { detectBank } from "./banks.js";
+import { detectBanks } from "./banks.js";
 
 // pdf.js is imported on first use only, so that importing this module with an injected loader (tests fed
 // with words.json) does not load pdf.js, whose Node polyfill warnings would otherwise clutter the output.
@@ -57,22 +57,31 @@ function loadErrorText(e) {
 }
 
 // Python convert() after the PDF is open. pages: PageWords[]; seen: Map(duplicate key -> first file name).
-// Never throws: SkipError -> "skip", anything else -> "error". A skip from parse() (a required header value
-// not found, findValue) carries missingValue: true, so that the page can warn about it.
+// Never throws: SkipError -> "skip", anything else -> "error". A skip from the readers (every candidate bank
+// skipped; the first one's text: the table head or a required header value not found) carries
+// missingValue: true, so that the page can warn about it.
 export function convertPages(name, pages, seen) {
   try {
     if (pages[0].words.length === 0) {
       throw new SkipError("PDF neobsahuje žádný text, pravděpodobně jde o sken.");
     }
-    const { name: bank, parse } = detectBank(pages[0]);
-    let parsed;
-    try {
-      parsed = parse(pages);
-    } catch (e) {
-      // parse() raises SkipError only through findValue: the statement was recognised, a value is missing.
-      if (e instanceof SkipError) return { name, status: "skip", message: e.message, missingValue: true };
-      throw e;
+    // Every bank whose mark is on page 1 is tried in turn; a SkipError (the header belongs to another bank)
+    // moves on to the next one, anything else is final. When all of them skip, the first skip is reported.
+    let bank = null;
+    let parsed = null;
+    let skip = null;
+    for (const c of detectBanks(pages[0])) {
+      try {
+        parsed = c.parse(pages);
+        bank = c.name;
+        break;
+      } catch (e) {
+        if (!(e instanceof SkipError)) throw e;
+        skip ??= e;
+      }
     }
+    // parse() raises SkipError when the table head or a required header value is not found.
+    if (parsed === null) return { name, status: "skip", message: skip.message, missingValue: true };
     const { header: h, txns } = parsed;
 
     const key = [bank, h.account, h.currency, h.number, ymd(h.dateFrom), ymd(h.dateTo)].join("|");
@@ -88,7 +97,8 @@ export function convertPages(name, pages, seen) {
     if (debit !== h.debit) problems.push(`výdaje ${money(debit)} místo ${money(h.debit)}`);
     if (credit !== h.credit) problems.push(`příjmy ${money(credit)} místo ${money(h.credit)}`);
     if (h.opening + credit - debit !== h.closing) problems.push("konečný zůstatek nesedí");
-    // the statement's own item counts (Česká spořitelna, UniCredit Bank), when the reader found them
+    // the statement's own item counts (Česká spořitelna, UniCredit Bank, Komerční banka), when the reader
+    // found them
     if (h.countDebit !== undefined && h.countDebit !== null) {
       const nDebit = txns.filter((t) => t.amount < 0).length;
       const nCredit = txns.length - nDebit;

@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { SkipError } from "../site/src/core/errors.js";
 import { parseRb } from "../site/src/core/bank-rb.js";
 import { parseFio } from "../site/src/core/bank-fio.js";
-import { BANKS, detectBank } from "../site/src/core/banks.js";
+import { BANKS, detectBanks } from "../site/src/core/banks.js";
 import { convertBatch, convertPages, isPdfName, outNameFor, sortKey, summary } from "../site/src/core/convert.js";
 
 const W = 600;
@@ -119,16 +119,19 @@ test("parseFio reads the invented Fio statement, including a credit beyond 0.95 
   assert.equal(r.status, "ok", r.message);
 });
 
-test("detectBank: registry in the Python order, RB and Fio, unknown bank -> SkipError", () => {
-  assert.deepEqual(BANKS.map((b) => b.name), ["Raiffeisenbank", "Fio banka", "Česká spořitelna", "UniCredit Bank"]);
+test("detectBanks: registry in the Python order, RB and Fio, unknown bank -> SkipError", () => {
+  assert.deepEqual(BANKS.map((b) => b.name),
+    ["Raiffeisenbank", "Fio banka", "Česká spořitelna", "UniCredit Bank", "Komerční banka"]);
   assert.deepEqual(BANKS.map((b) => [...b.marks]), [
     ["RZBCCZPP", "Raiffeisenbank a.s."], ["FIOBCZPP", "Fio banka, a.s."], ["GIBACZPX", "Česká spořitelna, a.s."],
-    ["BACXCZPP", "UniCredit Bank Czech Republic and Slovakia"],
+    ["BACXCZPP", "UniCredit Bank Czech Republic and Slovakia"], ["SWIFT kód: KOMBCZPP"],
   ]);
-  assert.equal(detectBank(rbPages()[0]).name, "Raiffeisenbank");
-  assert.equal(detectBank(rbPages()[0]).parse, parseRb);
-  assert.equal(detectBank(fioPages()[0]).name, "Fio banka");
-  assert.throws(() => detectBank(page([[20, at(20, "Jiná banka a.s.")]])), SkipError);
+  assert.deepEqual(detectBanks(rbPages()[0]).map((b) => b.name), ["Raiffeisenbank"]);
+  assert.equal(detectBanks(rbPages()[0])[0].parse, parseRb);
+  assert.deepEqual(detectBanks(fioPages()[0]).map((b) => b.name), ["Fio banka"]);
+  assert.throws(() => detectBanks(page([[20, at(20, "Jiná banka a.s.")]])), (e) => e instanceof SkipError
+    && e.message === "není to výpis z podporované banky (Raiffeisenbank, Fio banka, Česká spořitelna, "
+      + "UniCredit Bank, Komerční banka)");
 });
 
 test("convertPages: ok result, message and notes", () => {
@@ -153,7 +156,8 @@ test("convertPages: unknown bank -> skip with the Python text", () => {
   const r = convertPages("jine.pdf", [page([[20, at(20, "Nějaký dokument")]])], new Map());
   assert.deepEqual(r, {
     name: "jine.pdf", status: "skip",
-    message: "není to výpis z podporované banky (Raiffeisenbank, Fio banka, Česká spořitelna, UniCredit Bank)",
+    message: "není to výpis z podporované banky (Raiffeisenbank, Fio banka, Česká spořitelna, UniCredit Bank, "
+      + "Komerční banka)",
   });
 });
 

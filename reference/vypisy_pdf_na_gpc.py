@@ -2,7 +2,8 @@
 # -*- coding: utf-8 -*-
 """
 Převod PDF výpisů z banky do formátu GPC (ABO) pro účetní programy.
-Umí banky: Raiffeisenbank, Fio banka, Česká spořitelna, UniCredit Bank (banka se pozná automaticky).
+Umí banky: Raiffeisenbank, Fio banka, Česká spořitelna, UniCredit Bank, Komerční banka
+(banka se pozná automaticky).
 
 Použití:
   1. Dejte tento soubor do složky s PDF výpisy (banky můžou být smíchané).
@@ -741,6 +742,208 @@ def parse_uc(pdf):
     return h, [uc_transaction(b, h, i + 1) for i, b in enumerate(blocks)]
 
 
+# ================================================================ Komerční banka
+
+KB_NUM = r"(-?[0-9]{1,3}(?: [0-9]{3})*,[0-9]{2})"
+KB_AMOUNT_RE = re.compile(r"^-?[0-9]{1,3}(?: [0-9]{3})*,[0-9]{2}$")
+KB_DIGITS_RE = re.compile(r"^[0-9]+$")
+KB_ACCOUNT_RE = re.compile(r"^(?:[0-9]{1,6}-)?[0-9]{1,16}/[0-9]{4}$")  # i vnitřní účty banky (16 číslic)
+KB_IBAN_RE = re.compile(r"^[A-Z]{2}[0-9]{2}[0-9A-Z]{10,30}$")
+KB_CARD_RE = re.compile(r"^[0-9]{4} [0-9*]{4} [0-9*]{4} [0-9]{4}")
+KB_TABLE_HEAD = "Datum Popis transakce"
+# Řádky pohybu jsou po 9.2 bodu. V 1. řádku je datum zúčtování, popis, název protiúčtu, VS a částka,
+# ve 2. řádku datum transakce, identifikace, číslo protiúčtu a KS, ve 3. řádku SS.
+KB_ROW = 9.2
+KB_ROW_TOL = 2.0
+# Symboly jsou zarovnané vpravo na pravý okraj nadpisu "VS"; částky začínají až dál vpravo.
+KB_SYM_TOL = 1.0
+KB_AMOUNT_GAP = 10.0
+
+
+def kb_columns(line, edge, skip):
+    """Text vlevo a vpravo od hranice mezi sloupci Připsáno a Odepsáno (bez prvních `skip` slov popisku)."""
+    rest = line["words"][skip:]
+    return (" ".join(w["text"] for w in rest if w["x0"] < edge + KB_AMOUNT_GAP),
+            " ".join(w["text"] for w in rest if w["x0"] >= edge + KB_AMOUNT_GAP))
+
+
+def kb_header(pdf):
+    page = pdf.pages[0]
+    words = page_words(page)
+    lines = lines_of(words)
+    table = next((l for l in lines if l["text"].startswith(KB_TABLE_HEAD)), None)
+    vs = next((w for w in table["words"] if w["text"] == "VS"), None) if table else None
+    popis = next((w for w in table["words"] if w["text"] == "Popis"), None) if table else None
+    if vs is None or popis is None:
+        raise Skip("nenašel jsem v PDF údaj: tabulka pohybů")
+    text = "\n".join(l["text"] for l in lines if l["y"] < table["y"])
+
+    period = find_value(r"Za období:\s*([0-9]{1,2})\.\s*([0-9]{1,2})\.\s*([0-9]{4})?\s*-\s*"
+                        r"([0-9]{1,2}\.[0-9]{1,2}\.[0-9]{4})", text, "Za období")
+    date_to = to_date(period.group(4))
+    day, month = int(period.group(1)), int(period.group(2))
+    if period.group(3):
+        year = int(period.group(3))
+    else:  # začátek období je bez roku: stejný rok jako konec, jen přes přelom roku ten předchozí
+        year = date_to.year - (1 if (month, day) > (date_to.month, date_to.day) else 0)
+    h = {
+        "account": find_value(r"k účtu:\s*([0-9][0-9-]*/[0-9]{4})", text, "k účtu").group(1),
+        "currency": find_value(r"měna:\s*([A-Z]{3})", text, "měna").group(1),
+        "name": "",
+        "opening": to_dec(find_value(r"Počáteční zůstatek\s+" + KB_NUM, text, "Počáteční zůstatek").group(1)),
+        "closing": to_dec(find_value(r"Konečný zůstatek\s+" + KB_NUM, text, "Konečný zůstatek").group(1)),
+        "number": int(find_value(r"Číslo výpisu:\s*([0-9]+)", text, "Číslo výpisu").group(1)),
+        "date_from": to_date("{}.{}.{}".format(day, month, year)),
+        "date_to": date_to,
+        "columns": (vs["x1"],),  # pravý okraj sloupce symbolů
+    }
+    # název účtu: první řádek adresy vpravo (pod hlavičkou, nad zůstatky), řádek s "ID:" se přeskočí
+    top = next((l["y"] for l in lines if "měna:" in l["text"]), 0)
+    bottom = next((l["y"] for l in lines if l["text"].startswith("Počáteční zůstatek")), table["y"])
+    address = lines_of([w for w in words if w["x0"] > page.width * 0.5 and top + 3 < w["y"] < bottom - 3])
+    address = [l for l in address if not any(w["text"] == "ID:" for w in l["words"])]
+    if address:
+        h["name"] = address[0]["text"]
+
+    # "Rekapitulace transakcí na účtu" za tabulkou: obraty a počty ve sloupcích Připsáno | Odepsáno
+    # (popisky jsou v prvním sloupci; stejná slova ve zprávě pro příjemce jsou až ve sloupci Popis)
+    for p in pdf.pages:
+        for l in lines_of(page_words(p)):
+            if l["words"][0]["x0"] >= popis["x0"] - 3:
+                continue
+            if l["text"].startswith("Obraty na účtu") and "credit" not in h:
+                credit, debit = kb_columns(l, vs["x1"], 3)
+                if (credit and not KB_AMOUNT_RE.match(credit)) or (debit and not KB_AMOUNT_RE.match(debit)):
+                    raise Skip("nenašel jsem v PDF údaj: Obraty na účtu")
+                h["credit"] = abs(to_dec(credit)) if credit else Decimal(0)
+                h["debit"] = abs(to_dec(debit)) if debit else Decimal(0)
+            elif l["text"].startswith("Celkový počet transakcí") and "count_credit" not in h:
+                credit, debit = kb_columns(l, vs["x1"], 3)
+                if (not credit or KB_DIGITS_RE.match(credit)) and (not debit or KB_DIGITS_RE.match(debit)):
+                    h["count_credit"], h["count_debit"] = int(credit or "0"), int(debit or "0")
+    if "credit" not in h:
+        raise Skip("nenašel jsem v PDF údaj: Obraty na účtu")
+    return h
+
+
+def kb_layout(lines):
+    head = next((l for l in lines if l["text"].startswith(KB_TABLE_HEAD)), None)
+    if not head:
+        return None
+    x = {}
+    for w in head["words"]:
+        x.setdefault(w["text"], w)
+    if "Popis" not in x or "Název" not in x or "VS" not in x:
+        return None
+    end = [l["y"] for l in lines if l["y"] > head["y"] and (
+        l["text"].startswith("Pokračování na další straně") or l["text"].startswith("KONEČNÝ ZŮSTATEK")
+        or "banka, a. s., se sídlem" in l["text"])]
+    # nadpis tabulky má čtyři řádky (27.6 bodu), první pohyb začíná o 42 bodů níž
+    return head["y"] + 35, (min(end) if end else None), [
+        x["Popis"]["x0"] - 3, x["Název"]["x0"] - 3, x["VS"]["x1"] + KB_AMOUNT_GAP]
+
+
+def kb_split(rows):
+    """Pohyb začíná datem zúčtování, které má na svém řádku částku. Datum transakce o řádek níž
+    částku nemá. K pohybu patří všechno až do dalšího takového data."""
+    words = [w for row in rows for w in row["words"]]
+    money = [w for w in words if w["col"] == 3]
+    anchors = sorted((w for w in words if w["col"] == 0 and DATE_RE.match(w["text"])
+                      and any(abs(m["y"] - w["y"]) <= KB_ROW_TOL for m in money)), key=lambda w: w["y"])
+    blocks = [{"anchor": a, "words": []} for a in anchors]
+    for w in words:
+        i = sum(1 for a in anchors if a["y"] - KB_ROW_TOL <= w["y"]) - 1
+        if i >= 0:
+            blocks[i]["words"].append(w)
+    return blocks
+
+
+def kb_transaction(block, h, seq):
+    anchor, words = block["anchor"], block["words"]
+    if not words:  # dvě data zúčtování těsně pod sebou
+        raise ValueError("pohyb č. {}: nečekané rozložení sloupce Datum".format(seq))
+    if max(w["y"] for w in words) - anchor["y"] > 5000:  # stránky jsou v y posunuté o 10000
+        raise ValueError("pohyb č. {}: pokračuje na další straně, to převodník neumí".format(seq))
+
+    def in_row(w, n):
+        return abs(w["y"] - anchor["y"] - n * KB_ROW) <= KB_ROW_TOL
+
+    def is_symbol(w):
+        return (w["col"] == 2 and abs(w["x1"] - h["columns"][0]) <= KB_SYM_TOL
+                and bool(KB_DIGITS_RE.match(w["text"])))
+
+    def row_text(col, n):
+        return " ".join(w["text"] for w in sorted(words, key=lambda w: w["x0"]) if w["col"] == col and in_row(w, n))
+
+    money = sorted((w for w in words if w["col"] == 3), key=lambda w: w["x0"])
+    amount = " ".join(w["text"] for w in money)
+    if not all(in_row(w, 0) for w in money) or not KB_AMOUNT_RE.match(amount):
+        raise ValueError("pohyb č. {}: nenašel jsem částku".format(seq))
+
+    posted = valuta = to_date(anchor["text"])
+    other = [w for w in words if w["col"] == 0 and w is not anchor]
+    if other:
+        if len(other) != 1 or not in_row(other[0], 1) or not DATE_RE.match(other[0]["text"]):
+            raise ValueError("pohyb č. {}: nečekaný text ve sloupci Datum".format(seq))
+        valuta = to_date(other[0]["text"])
+
+    sym = ["", "", ""]  # VS, KS, SS: banka řádky nevynechává, prázdný symbol nechá prázdný řádek
+    for w in words:
+        if not is_symbol(w):
+            if w["col"] == 2 and abs(w["x1"] - h["columns"][0]) <= KB_SYM_TOL:
+                # něco jiného než číslo končí na okraji sloupce symbolů (např. název slitý s VS)
+                raise ValueError("pohyb č. {}: nečekaná poloha symbolu na výpisu".format(seq))
+            continue
+        n = next((n for n in (0, 1, 2) if in_row(w, n)), None)
+        if n is None or sym[n]:
+            raise ValueError("pohyb č. {}: nečekaná poloha symbolu na výpisu".format(seq))
+        if len(w["text"]) > 10:
+            raise ValueError("pohyb č. {}: symbol delší než 10 číslic".format(seq))
+        sym[n] = w["text"]
+    if len(sym[1].lstrip("0")) > 4:
+        # konstantní symbol má nejvýš 4 číslice: delší číslo se do něj nezapíše, a když je místo, uloží se jako SS
+        sym[1], sym[2] = "", sym[2] or sym[1]
+
+    title = row_text(1, 0)
+    party = [l["text"] for l in lines_of([w for w in words if w["col"] == 2 and not is_symbol(w)])]
+    account = ""
+    if party and KB_CARD_RE.match(party[0]):
+        # platba kartou: číslo karty, pod ním obchodník a místo; druh platby je ve 2. řádku popisu
+        desc = party[1] if len(party) > 1 else title
+        if "bankomat" in (title + " " + row_text(1, 1)).lower():
+            desc = "Výběr z bankomatu"
+    else:
+        name = []
+        for t in party:
+            compact = t.replace(" ", "")
+            if KB_ACCOUNT_RE.match(compact) or KB_IBAN_RE.match(compact):
+                account = compact
+                break
+            name.append(t)
+        name = " ".join(name)
+        # u pohybů mezi vlastními účty (úvěr, poplatky) je jako protistrana majitel účtu: popíše je druh pohybu
+        desc = name if name and name.upper() != h["name"].upper() else title
+        if "bankomat" in title.lower():
+            desc = "Výběr z bankomatu"
+        elif "výběr hotovosti" in title.lower():
+            desc = title  # v názvu protiúčtu je jen typ karty
+
+    return {
+        "amount": to_dec(amount), "currency": h["currency"], "fee": "",
+        "posted": posted, "valuta": valuta,
+        "account": account if account_complete(account) else "",
+        "vs": sym[0], "ks": sym[1], "ss": sym[2], "desc": desc,
+        # identifikace transakce není číslo: číslo dokladu = rok (2 číslice) + číslo výpisu (3) + pořadí pohybu (4)
+        "code": "{:02d}{:03d}{:04d}".format(h["date_to"].year % 100, h["number"] % 1000, seq),
+    }
+
+
+def parse_kb(pdf):
+    h = kb_header(pdf)
+    blocks = kb_split(table_words(pdf, kb_layout))
+    return h, [kb_transaction(b, h, i + 1) for i, b in enumerate(blocks)]
+
+
 # ================================================================ rozpoznání banky
 
 BANKS = [
@@ -749,15 +952,18 @@ BANKS = [
     ("Fio banka", ("FIOBCZPP", "Fio banka, a.s."), parse_fio),
     ("Česká spořitelna", ("GIBACZPX", "Česká spořitelna, a.s."), parse_cs),
     ("UniCredit Bank", ("BACXCZPP", "UniCredit Bank Czech Republic and Slovakia"), parse_uc),
+    ("Komerční banka", ("SWIFT kód: KOMBCZPP",), parse_kb),
 ]
 
 
-def detect_bank(page):
+def detect_banks(page):
+    """Banky, jejichž poznávací znak je na 1. stránce. Může jich být víc: výpis jedné banky
+    uvádí u plateb i názvy a kódy jiných bank."""
     text = page.extract_text() or ""
-    for name, marks, parser in BANKS:
-        if any(m in text for m in marks):
-            return name, parser
-    raise Skip("není to výpis z podporované banky (" + ", ".join(b[0] for b in BANKS) + ")")
+    found = [(name, parser) for name, marks, parser in BANKS if any(m in text for m in marks)]
+    if not found:
+        raise Skip("není to výpis z podporované banky (" + ", ".join(b[0] for b in BANKS) + ")")
+    return found
 
 
 # ================================================================ zápis GPC
@@ -827,8 +1033,15 @@ def money(x):
 
 def convert(pdfplumber, pdf_path, seen):
     with pdfplumber.open(str(pdf_path)) as pdf:
-        bank, parser = detect_bank(pdf.pages[0])
-        h, txns = parser(pdf)
+        skip = None
+        for bank, parser in detect_banks(pdf.pages[0]):
+            try:
+                h, txns = parser(pdf)
+                break
+            except Skip as e:  # hlavička patří jiné bance: zkusí se další nalezená
+                skip = skip or e
+        else:
+            raise skip
 
     key = (bank, h["account"], h["currency"], h["number"], h["date_from"], h["date_to"])
     if key in seen:

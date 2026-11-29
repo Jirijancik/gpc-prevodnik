@@ -1,6 +1,6 @@
 # gpc-prevodnik: architecture
 
-Browser port of `reference/vypisy_pdf_na_gpc.py` (Raiffeisenbank + Fio + Česká spořitelna + UniCredit Bank PDF statements → GPC/ABO files).
+Browser port of `reference/vypisy_pdf_na_gpc.py` (Raiffeisenbank + Fio + Česká spořitelna + UniCredit Bank + Komerční banka PDF statements → GPC/ABO files).
 Static site on GitHub Pages, no server, no build step, nothing to install. The Python script stays in the
 repo as the behavioural reference: **when this document and the Python disagree, the Python wins**, except
 for the deviations listed in §7.
@@ -15,8 +15,8 @@ for the deviations listed in §7.
   in the browser and in Node 22.
 - No dependencies in `package.json`. Third-party code exists only under `site/vendor/`.
 - A package edits only the files it owns (§5). Needs outside it go to the orchestrator.
-- Word extraction (pdf.js 6.5.438, Node 22.21) reproduces pdfplumber's words for all 14 test PDFs of the four
-  banks (11 867 upright words: same text, same order; |Δx| ≤ 0.00003, |Δtop| ≤ 0.000005). `top` depends on
+- Word extraction (pdf.js 6.5.438, Node 22.21) reproduces pdfplumber's words for all 19 test PDFs of the five
+  banks (31 848 upright words: same text, same order; |Δx| ≤ 0.00003, |Δtop| ≤ 0.000005). `top` depends on
   the font descent, which is read from the file as pdfminer does (§2.3); with pdf.js's own descent it was off
   by up to 0.105 pt (Fio) and 1.79 pt (UniCredit, embedded TrueType fonts).
 
@@ -34,7 +34,8 @@ site/                         the ONLY folder deployed to Pages
     bank-fio.js     Fio reader (port of fio_*)
     bank-cs.js      Česká spořitelna reader (port of cs_*; the "Česká spořitelna" section of reference/vypisy_pdf_na_gpc.py)
     bank-uc.js      UniCredit Bank reader (port of uc_*; the "UniCredit Bank" section of reference/vypisy_pdf_na_gpc.py)
-    banks.js        BANKS registry + detectBank
+    bank-kb.js      Komerční banka reader (port of kb_*; the "Komerční banka" section of reference/vypisy_pdf_na_gpc.py)
+    banks.js        BANKS registry + detectBanks
     cp1250.js       Windows-1250 encoder
     gpc.js          074/075 line writer, file bytes
     convert.js      batch pipeline: sort, detect, parse, duplicates, totals check, GPC
@@ -70,8 +71,8 @@ package.json  README.md  LICENSE  .gitignore
   opening: int, closing: int,          // signed
   credit: int, debit: int,             // >= 0
   number: int, dateFrom: Date3, dateTo: Date3,
-  countDebit?: int, countCredit?: int,   // Česká spořitelna and UniCredit Bank, when the statement prints its item count
-  columns?: [number, number, number] }   // UniCredit Bank only: table head Příjmy.x0, Výdaje.x0, Výdaje.x1
+  countDebit?: int, countCredit?: int,   // Česká spořitelna, UniCredit Bank and Komerční banka, when the statement prints its item count
+  columns?: number[] }   // UniCredit Bank: table head Příjmy.x0, Výdaje.x0, Výdaje.x1; Komerční banka: [VS.x1]
 // Txn
 { posted: Date3, valuta: Date3, amount: int /*signed*/, currency: string, fee: string,
   account: string /* "" | "123-456/0100" | IBAN */, vs: string, ks: string, ss: string,
@@ -110,14 +111,15 @@ export async function loadPages(bytes /*Uint8Array*/, { fileDescents = true } = 
 export async function extractPageWords(pdfjs, page, box); // box: { mediaBox, rotate, descentOf? } -> PageWords
 export function charsToWords(chars, xTol = 1.5, yTol = 3); // pure; chars: {text,x0,x1,top,upright}[] -> Word[]
 
-// bank-rb.js / bank-fio.js / bank-cs.js / bank-uc.js
+// bank-rb.js / bank-fio.js / bank-cs.js / bank-uc.js / bank-kb.js
 export function parseRb(pages);    // PageWords[] -> { header, txns }
 export function parseFio(pages);
 export function parseCs(pages);
 export function parseUc(pages);
+export function parseKb(pages);
 // banks.js
-export const BANKS;                // [{ name: "Raiffeisenbank", marks: [...], parse }, { name: "Fio banka", ... }, { name: "Česká spořitelna", ... }, { name: "UniCredit Bank", ... }]
-export function detectBank(page0); // -> { name, parse } or throw SkipError
+export const BANKS;                // [{ name: "Raiffeisenbank", marks: [...], parse }, { name: "Fio banka", ... }, { name: "Česká spořitelna", ... }, { name: "UniCredit Bank", ... }, { name: "Komerční banka", ... }]
+export function detectBanks(page0); // -> [{ name, parse }, ...]: every bank whose mark is on page 1, in BANKS order; none -> throw SkipError
 
 // cp1250.js
 export function encodeCp1250(s);   // -> Uint8Array, one byte per code point, unmappable -> 0x3F
@@ -150,10 +152,14 @@ export function downloadBytes(name, bytes, mime = "application/octet-stream");
 `words.json` without pdf.js. A rejected `loadPagesFn` → `status "error"`, message
 `"PDF se nepodařilo přečíst: " + e.message`.
 
-`convertPages` = Python `convert()` after the PDF is open: `detectBank(pages[0])` → `parse(pages)` →
-duplicate check → totals check → `gpcFile`. `SkipError` → `"skip"`, any other exception → `"error"` with
-`e.message`. Keep the Python order: **the duplicate key is recorded before the totals check.**
-Duplicate key: `[bank, account, currency, number, y-m-d, y-m-d].join("|")`.
+`convertPages` = Python `convert()` after the PDF is open: `detectBanks(pages[0])` → `parse(pages)` of each
+candidate in turn → duplicate check → totals check → `gpcFile`. A statement of one bank prints names and BIC
+codes of other banks next to payments, so page 1 can carry several marks: a `SkipError` from a candidate's
+`parse` moves on to the next candidate, any other exception is final (not swallowed, later candidates are not
+tried); when every candidate skips, the **first** candidate's `SkipError` is reported (`missingValue: true`).
+`bank` (duplicate key, `notes[0]`, `result.bank`) is the candidate that parsed. `SkipError` → `"skip"`, any
+other exception → `"error"` with `e.message`. Keep the Python order: **the duplicate key is recorded before
+the totals check.** Duplicate key: `[bank, account, currency, number, y-m-d, y-m-d].join("|")`.
 
 Message texts (must match the Python strings):
 
@@ -162,13 +168,15 @@ Message texts (must match the Python strings):
 | ok `message` | `` `${name} → ${outName}  (${notes.join(", ")})` `` (two spaces before `(`) |
 | `notes` | bank, `` `${n} pohybů` ``, currency, `` `výpis č. ${number}` ``, `` `${fmtDate(from)}–${fmtDate(to)}` ``, `` `zůstatek ${money(opening)} → ${money(closing)}` ``, and if any txn has `fee`: `` `POZOR: u ${k} pohybů je vyplněn sloupec Poplatek, zkontrolujte` `` |
 | duplicate | `` `stejný výpis jako ${firstName} (duplicitní soubor)` `` |
-| unknown bank | `není to výpis z podporované banky (Raiffeisenbank, Fio banka, Česká spořitelna, UniCredit Bank)` |
+| unknown bank | `není to výpis z podporované banky (Raiffeisenbank, Fio banka, Česká spořitelna, UniCredit Bank, Komerční banka)` |
 | no words on the first page (scan), skip | `PDF neobsahuje žádný text, pravděpodobně jde o sken.` (JS only) |
 | pdf.js `PasswordException` (matched by `error.name`), error | `PDF se nepodařilo přečíst: soubor je chráněný heslem, nejdřív ho uložte bez hesla.` (JS only) |
 | pdf.js `InvalidPDFException` (matched by `error.name`), error | `PDF se nepodařilo přečíst: soubor je poškozený nebo to není PDF.` (JS only) |
 | check failed | `` `načtené pohyby nesedí s výpisem (${problems.join("; ")}), soubor .gpc nevytvořen. Načteno pohybů: ${n}` `` with problems `` `výdaje ${money(debit)} místo ${money(h.debit)}` ``, `` `příjmy ${money(credit)} místo ${money(h.credit)}` ``, `konečný zůstatek nesedí`, `` `počet pohybů ${nDebit} výdajů a ${nCredit} příjmů místo ${h.countDebit} a ${h.countCredit}` `` (only when `h.countDebit` is set; `nCredit` = all items minus debits), `` `pohyby v jiné měně než účet: ${codes.join(", ")}` `` |
 | ČS reader, error | `` `pohyb č. ${seq}: nečekaná poloha symbolu na výpisu` ``, `` `pohyb č. ${seq}: symbol delší než 4 číslice v řádku konstantního symbolu` ``, `` `pohyb č. ${seq}: pokračuje na další straně, to převodník neumí` `` |
 | UC reader, error | `` `pohyb č. ${seq}: nenašel jsem částku` ``, `` `pohyb č. ${seq}: částka je v nečekaném sloupci` ``, `` `pohyb č. ${seq}: nečekaný text ve sloupci Valuta` ``, `` `pohyb č. ${seq}: symbol delší než 10 číslic` ``, `` `pohyb č. ${seq}: pokračuje na další straně, to převodník neumí` ``, `` `pohyb č. ${seq}: nečekané rozložení sloupce Datum` ``, `` `pohyb č. ${seq}: stejný symbol je na výpisu dvakrát s různou hodnotou` ``, `` `pohyb č. ${seq}: konstantní symbol delší než 4 číslice` `` |
+| KB reader, error | `` `pohyb č. ${seq}: nečekané rozložení sloupce Datum` ``, `` `pohyb č. ${seq}: pokračuje na další straně, to převodník neumí` ``, `` `pohyb č. ${seq}: nenašel jsem částku` ``, `` `pohyb č. ${seq}: nečekaný text ve sloupci Datum` ``, `` `pohyb č. ${seq}: nečekaná poloha symbolu na výpisu` `` (also a non-digit word ending at the symbol edge), `` `pohyb č. ${seq}: symbol delší než 10 číslic` `` |
+| KB reader, skip | `nenašel jsem v PDF údaj: tabulka pohybů` (no table head with `VS` and `Popis` on page 1), `nenašel jsem v PDF údaj: Obraty na účtu` (recap turnover line missing or unreadable), and `nenašel jsem v PDF údaj: ` + `Za období` / `k účtu` / `měna` / `Počáteční zůstatek` / `Konečný zůstatek` / `Číslo výpisu` |
 
 ### Python → JS porting rules (text.js, bank-*.js, gpc.js, convert.js)
 
@@ -192,7 +200,7 @@ Port function by function, same order of operations, same constants. Traps:
 | `x.lower()` in `sort_key` | `toLowerCase()`; compare with `cmpStr`. |
 | float thresholds (`<= 2.0`, `r1 + 2`, `r2 - 1.5`, `abs(...) <= 3`, `x0 - 3`, `- 70`, `* 0.55`, `* 0.5`) | identical literals and operators; JS numbers are the same IEEE doubles. |
 
-`detect_bank` uses `page.extract_text()` in Python. JS: `linesOf(pageWords(pages[0])).map(l => l.text).join("\n")`
+`detect_banks` uses `page.extract_text()` in Python. JS: `linesOf(pageWords(pages[0])).map(l => l.text).join("\n")`
 and the same `marks` substring test (all marks survive word joining on the known layouts).
 
 **cp1250.js**: hard-code the 128-character table for bytes 0x80–0xFF, generated once with
@@ -331,7 +339,7 @@ The script works in a temp dir, verifies the hashes, and writes `site/vendor/REA
 
 One page, Czech (`<html lang="cs">`), system font stack, light, sober; no framework, no external assets.
 
-- **Header**: `Převod bankovních výpisů z PDF do GPC`; under it `Raiffeisenbank, Fio banka, Česká spořitelna a UniCredit Bank. Soubory se
+- **Header**: `Převod bankovních výpisů z PDF do GPC`; under it `Raiffeisenbank, Fio banka, Česká spořitelna, UniCredit Bank a Komerční banka. Soubory se
   zpracují jen ve vašem prohlížeči, nikam se neodesílají.`
 - **Drop zone**: `Přetáhněte sem PDF výpisy` + button `Vybrat soubory…` (hidden `<input type=file multiple
   accept=".pdf,application/pdf">`; the button is the keyboard path). Highlight on dragover; prevent the browser
@@ -371,7 +379,7 @@ One page, Czech (`<html lang="cs">`), system font stack, light, sober; no framew
   `<a download>`, revoked afterwards.
 - **Help** (`<details>`, `Poznámky`): description max. 20 characters; foreign IBAN and card payments have
   zeros as counter-account; file encoding Windows-1250; a statement saved twice is converted once; when the
-  totals do not match no file is produced. Česká spořitelna and UniCredit Bank notes: no transaction ID, so the document number is
+  totals do not match no file is produced. Česká spořitelna, UniCredit Bank and Komerční banka notes: no transaction ID, so the document number is
   year, statement number and item order (`"{:02d}{:03d}{:04d}"` of end-date year % 100, number % 1000, order);
   item count checked when the statement prints it; Česká spořitelna only, card and ATM payments: description is place and merchant,
   value date is the transaction date; a symbol longer than 4 digits in the constant-symbol row is the specific
@@ -387,6 +395,17 @@ One page, Czech (`<html lang="cs">`), system font stack, light, sober; no framew
   - **Symbols**: `VS`, `KS`, `SS` or the long Czech labels, followed by digits, read only from lines that start with such a label (not followed by a letter); name and message lines are ignored. More than 10 digits is an error; the same symbol twice with different values (compared without leading zeros) is an error, with the same value the first one is kept; a constant symbol longer than 4 digits without its leading zeros is an error. Not searched in card payments. Unverified on real statements, because the samples had no symbols.
   - **Document number**: no transaction ID, so as for Česká spořitelna (2-digit year, 3-digit statement number, 4-digit item order).
   - A transaction whose lines continue on the next page is an error.
+- **Komerční banka reader** (`bank-kb.js`, port of `kb_*`; rules from the "Komerční banka" section of the Python reference):
+  - **Detection**: mark `SWIFT kód: KOMBCZPP` on page 1, the statement's own header line (last in `BANKS`; see the candidate loop in `convertPages`). The bare BIC `KOMBCZPP`, printed by other banks' statements and invoices next to payments, is not a mark.
+  - **Header** (page 1, lines above the table head line `Datum Popis transakce …`): account from `k účtu:`, currency from `měna:`, statement number from `Číslo výpisu:`, period from `Za období:` (the start date has no year: it takes the year of the end date, or the previous year when the period crosses New Year), balances `Počáteční zůstatek` and `Konečný zůstatek`, name = first line of the address block on the right (the line with `ID:` is skipped).
+  - **Turnovers and counts**: turnovers from the recap line `Obraty na účtu` and item counts from `Celkový počet transakcí`, found on any page (the first such line counts) and split into the Připsáno and Odepsáno columns by position. Only a line whose first word starts left of the `Popis` heading (`Popis.x0 - 3`) is a recap line: the same words inside a payment message are ignored. The table head on page 1 needs both `VS` and `Popis`. Turnovers are required, counts optional.
+  - **Amounts**: one signed amount column; a space as thousands separator, `,` as decimal mark.
+  - **Table**: columns from the head words: date | description and identification | counterparty | amount. Symbols sit inside the counterparty column: digit-only words ending at the right edge of the `VS` heading; the amount column starts 10 pt right of that edge. Table rows start 35 pt below the head line; the table ends at `Pokračování na další straně`, `KONEČNÝ ZŮSTATEK` or the page footer.
+  - **Transactions**: a transaction starts at a date in the first column that has an amount on the same row. Rows are 9.2 pt apart: row 1 posting date, type, counterparty name, VS, amount; row 2 transaction date (the value date when printed, otherwise the posting date), identification, counter account, KS; row 3 SS. The bank does not drop empty symbol rows. A symbol in another row, two in one row or longer than 10 digits is an error, and so is a counterparty-column word ending at the symbol edge that is not digits only (a name merged with the VS). A KS with more than 4 digits after its leading zeros is not written as KS: it becomes the SS when the SS is empty, otherwise it is dropped (`0000000308` stays a KS).
+  - **Counterparty**: the first line that looks like an account (domestic, long internal, or IBAN) ends the name. A long internal account or an incomplete IBAN is not stored as counter account (a foreign IBAN is stored, but the GPC writer writes zeros for it). Card payments (the first line is a masked card number): description = the merchant line below it; ATM withdrawals get `Výběr z bankomatu`.
+  - **Description**: the counterparty name, or the transaction type when there is no name or the name equals the account holder's name. Outside card payments, a type containing `bankomat` gives `Výběr z bankomatu`, and a type containing `výběr hotovosti` is the description itself (the counterparty line holds only the card type); both case-insensitive.
+  - **Document number**: no numeric transaction ID, so as for Česká spořitelna (2-digit year, 3-digit statement number, 4-digit item order).
+  - A transaction whose rows continue on the next page is an error.
 - **Footer**: app version (`APP_VERSION` constant), link to the GitHub repository.
 - **Accessibility**: real `<button>`s, visible focus, `th scope`, AA contrast, layout usable at 360 px width.
 - **Privacy guard** in `index.html`:
@@ -464,7 +483,7 @@ scripts or styles (CSP). *Accept:* HTML validates; no `innerHTML` with file-deri
 keyboard-only flow works once WP8 runs it.
 
 **WP8 Integration.** `e2e.test.js` (§2.5) green; serve `site/` locally and verify in a browser: mixed drop of
-all 14 test PDFs gives 13 OK + 1 PŘESKOČENO, single download and ZIP produce files identical to
+all 19 test PDFs gives 18 OK + 1 PŘESKOČENO, single download and ZIP produce files identical to
 `test-data/expected`, a second batch and `Převést další soubory` behave per §3, a non-statement PDF and a corrupt file give
 PŘESKOČENO/CHYBA without breaking the batch, console clean under the CSP, zero network requests after load.
 Writes `pages.yml`. Reports every fix made outside its own files.
