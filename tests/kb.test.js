@@ -4,7 +4,7 @@
 // converted to haléře), not by the JS. Invented values only.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CASES, DETECT } from "./kbstatements.js";
+import { CASES, DETECT, T, kbStatement } from "./kbstatements.js";
 import { parseKb } from "../site/src/core/bank-kb.js";
 import { parseRb } from "../site/src/core/bank-rb.js";
 import { parseUc } from "../site/src/core/bank-uc.js";
@@ -850,6 +850,11 @@ test("KB: a KS longer than 4 significant digits moves to an empty SS; zero paddi
 test("KB: outside card payments a bankomat title is an ATM withdrawal, a výběr hotovosti title stays", () => {
   assert.deepEqual(parsed("KB: ATM and cash withdrawal titles outside card payments").txns.map((t) => t.desc),
     ["Výběr z bankomatu", "Výběr hotovosti na pobočce"]);
+});
+
+test("KB: a cash withdrawal by card (title of the real layout) is described as an ATM withdrawal", () => {
+  const pages = kbStatement({ blocks: [{ ...T.cashTitle, desc: ["Platba/Výběr hotovosti platební kartou"] }] });
+  assert.deepEqual(parseKb(pages).txns.map((t) => t.desc), ["Výběr z bankomatu"]);
 });
 
 // ---- detection: every bank whose mark is on page 1 is a candidate, in BANKS order -----------------------

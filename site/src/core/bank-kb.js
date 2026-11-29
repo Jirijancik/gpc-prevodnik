@@ -224,7 +224,9 @@ function kbTransaction(block, h, seq) {
     // transfers between the holder's own accounts (loan, fees) name the holder: the kind describes them.
     // Python str.upper(); JS toUpperCase() differs only for case pairs newer than the Python's Unicode data.
     desc = joined && joined.toUpperCase() !== h.name.toUpperCase() ? joined : title;
-    if (title.toLowerCase().includes("bankomat")) {
+    // "Platba/Výběr hotovosti platební kartou" is an ATM withdrawal (confirmed by the accountant)
+    if (title.toLowerCase().includes("bankomat")
+      || title.toLowerCase().includes("výběr hotovosti platební kartou")) {
       desc = "Výběr z bankomatu";
     } else if (title.toLowerCase().includes("výběr hotovosti")) {
       desc = title; // the counterparty name holds only the card type

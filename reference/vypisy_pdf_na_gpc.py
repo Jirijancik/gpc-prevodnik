@@ -923,7 +923,8 @@ def kb_transaction(block, h, seq):
         name = " ".join(name)
         # u pohybů mezi vlastními účty (úvěr, poplatky) je jako protistrana majitel účtu: popíše je druh pohybu
         desc = name if name and name.upper() != h["name"].upper() else title
-        if "bankomat" in title.lower():
+        # "Platba/Výběr hotovosti platební kartou" je podle účetní výběr z bankomatu
+        if "bankomat" in title.lower() or "výběr hotovosti platební kartou" in title.lower():
             desc = "Výběr z bankomatu"
         elif "výběr hotovosti" in title.lower():
             desc = title  # v názvu protiúčtu je jen typ karty
