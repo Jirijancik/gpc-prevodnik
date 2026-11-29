@@ -4,6 +4,7 @@ import { linesOf, pageWords } from "./text.js";
 import { parseRb } from "./bank-rb.js";
 import { parseFio } from "./bank-fio.js";
 import { parseCs } from "./bank-cs.js";
+import { parseUc } from "./bank-uc.js";
 
 // name, marks found on page 1, reader (PageWords[] -> { header, txns })
 export const BANKS = Object.freeze([
@@ -11,6 +12,10 @@ export const BANKS = Object.freeze([
   Object.freeze({ name: "Fio banka", marks: Object.freeze(["FIOBCZPP", "Fio banka, a.s."]), parse: parseFio }),
   Object.freeze({
     name: "Česká spořitelna", marks: Object.freeze(["GIBACZPX", "Česká spořitelna, a.s."]), parse: parseCs,
+  }),
+  Object.freeze({
+    name: "UniCredit Bank", marks: Object.freeze(["BACXCZPP", "UniCredit Bank Czech Republic and Slovakia"]),
+    parse: parseUc,
   }),
 ]);
 

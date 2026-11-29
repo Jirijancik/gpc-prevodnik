@@ -8,7 +8,7 @@ Aplikace: https://jirijancik.github.io/gpc-prevodnik/
 
 ### Co aplikace dělá
 
-Převádí PDF výpisy z účtů u Raiffeisenbank, Fio banky a České spořitelny na soubory GPC (ABO). Z každého výpisu vznikne jeden soubor `.gpc` se stejným názvem jako PDF. Soubor GPC pak importujete do účetního programu.
+Převádí PDF výpisy z účtů u Raiffeisenbank, Fio banky, České spořitelny a UniCredit Bank na soubory GPC (ABO). Z každého výpisu vznikne jeden soubor `.gpc` se stejným názvem jako PDF. Soubor GPC pak importujete do účetního programu.
 
 Před převodem se každý výpis zkontroluje: součet příjmů, součet výdajů a konečný zůstatek musí sedět s údaji na výpisu. Pokud nesedí, soubor `.gpc` se nevytvoří.
 
@@ -17,6 +17,7 @@ Před převodem se každý výpis zkontroluje: součet příjmů, součet výdaj
 - Raiffeisenbank (Raiffeisenbank a.s.)
 - Fio banka (Fio banka, a.s.)
 - Česká spořitelna (Česká spořitelna, a.s.)
+- UniCredit Bank (UniCredit Bank Czech Republic and Slovakia)
 
 Banka se pozná automaticky podle obsahu PDF. Výpisy z různých bank lze přidat najednou.
 
@@ -48,10 +49,12 @@ Pod tabulkou je souhrn, například „Hotovo. Převedeno: 7, přeskočeno: 1, c
 - Stejný výpis uložený dvakrát ve stejné dávce (například jako „název (1).pdf“) se převede jen jednou. Soubory se zpracovávají podle názvu, takže původní výpis je zpracován první a kopie dostane stav PŘESKOČENO.
 - Pokud některý pohyb má vyplněný sloupec Poplatek, u stavu OK se zobrazí upozornění POZOR. Údaje je vhodné zkontrolovat.
 - Stránka běží na GitHub Pages, které verzi drží v mezipaměti zhruba 10 minut. Po aktualizaci proto může pomoct stránku jednou obnovit. Verze aplikace je uvedena v zápatí.
-- U výpisů České spořitelny chybí ID pohybu, proto je číslo dokladu v souboru GPC složené z roku, čísla výpisu a pořadí pohybu na výpisu (2 + 3 + 4 číslice).
-- U výpisů České spořitelny kontroluje převodník kromě součtů i počet pohybů, pokud ho výpis uvádí.
+- U výpisů České spořitelny a UniCredit Bank chybí ID pohybu, proto je číslo dokladu v souboru GPC složené z roku, čísla výpisu a pořadí pohybu na výpisu (2 + 3 + 4 číslice).
+- U výpisů České spořitelny a UniCredit Bank kontroluje převodník kromě součtů i počet pohybů, pokud ho výpis uvádí.
 - U výpisů České spořitelny se symbol delší než 4 číslice v řádku konstantního symbolu bere jako specifický symbol. Krátký specifický symbol u platby bez konstantního symbolu od konstantního rozlišit nejde a uloží se jako konstantní.
 - U výpisů České spořitelny se u plateb kartou a výběrů z bankomatu jako popis použije místo a název obchodníka z výpisu, datum valuty je datum transakce.
+- U výpisů UniCredit Bank se u plateb kartou a výběrů z bankomatu jako popis použije název obchodníka z výpisu, u výběrů z bankomatu s předponou „Bankomat“. Datum valuty je datum ze sloupce Valuta, a pokud je prázdný, datum ze sloupce Datum.
+- U výpisů UniCredit Bank se variabilní, konstantní a specifický symbol čtou jen z řádku detailu pohybu, který začíná označením VS, KS nebo SS. Vzorové výpisy, podle kterých byl převodník napsán, žádné symboly neobsahovaly, proto symboly po prvním převodu zkontrolujte.
 
 ### Ochrana údajů
 
@@ -80,6 +83,7 @@ site/                         the only folder deployed to GitHub Pages
     bank-rb.js       Raiffeisenbank reader
     bank-fio.js      Fio reader
     bank-cs.js       Česká spořitelna reader
+    bank-uc.js       UniCredit Bank reader
     banks.js         BANKS registry and detectBank
     cp1250.js        Windows-1250 encoder
     gpc.js           GPC line writer

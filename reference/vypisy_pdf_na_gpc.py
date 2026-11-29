@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """
 Převod PDF výpisů z banky do formátu GPC (ABO) pro účetní programy.
-Umí banky: Raiffeisenbank, Fio banka, Česká spořitelna (banka se pozná automaticky).
+Umí banky: Raiffeisenbank, Fio banka, Česká spořitelna, UniCredit Bank (banka se pozná automaticky).
 
 Použití:
   1. Dejte tento soubor do složky s PDF výpisy (banky můžou být smíchané).
@@ -563,6 +563,184 @@ def parse_cs(pdf):
     return h, [cs_transaction(b, h, i + 1) for i, b in enumerate(blocks)]
 
 
+# ================================================================ UniCredit Bank
+
+UC_NUM = r"(-?[0-9]{1,3}(?:\.[0-9]{3})*,[0-9]{2})"
+UC_AMOUNT_RE = re.compile(r"^-?[0-9]{1,3}(?:\.[0-9]{3})*,[0-9]{2}$")
+UC_DATE = r"([0-9]{1,2}\.[0-9]{1,2}\.[0-9]{4})"
+UC_CARD_RE = re.compile(r"^[0-9]{4}-[0-9X]{4}-[0-9X]{4}-[0-9X]{4}$")
+UC_ORIGINAL_RE = re.compile(r"^[A-Z]{3} [0-9]{1,3}(?:\.[0-9]{3})*,[0-9]{2}$")
+UC_TERMINAL_RE = re.compile(r"^[0-9A-Z]{4,12}, +(.+)$")
+UC_SYM_RE = re.compile(r"(?<![0-9A-Za-zÀ-ɏ])"
+                       r"(VS|KS|SS|Variabilní symbol|Konstantní symbol|Specifický symbol)[ :]*([0-9]+)")
+# symboly se berou jen z řádku, který popiskem symbolu začíná (ne ze jména ani ze zprávy pro příjemce)
+UC_SYM_LINE_RE = re.compile(r"^(?:VS|KS|SS|Variabilní symbol|Konstantní symbol|Specifický symbol)"
+                            r"(?![A-Za-z\u00c0-\u024f])")
+UC_TABLE_HEAD = "Datum Valuta Transakce"
+# Částka je vytištěná o necelý bod výš než datum pohybu a první řádek popisu o půl bodu níž;
+# další řádky popisu jsou po 8.35 bodu a mezi pohyby je mezera 10.5 bodu.
+UC_HEAD_TOL = 3.0
+# Částky jsou zarovnané vpravo: pravý okraj výdajů je 3.8 bodu za nadpisem "Výdaje", zůstatek až o 30 bodů dál.
+UC_DEBIT_EDGE = 10.0
+
+
+def uc_dec(s):
+    return to_dec(s.replace(".", ""))
+
+
+def uc_header(pdf):
+    page = pdf.pages[0]
+    words = page_words(page)
+    lines = lines_of(words, tol=3.0)  # hodnoty jsou až o 2.4 bodu níž než první slovo jejich řádku
+    table = next((l for l in lines if l["text"].startswith(UC_TABLE_HEAD)), None)
+    if table is None:
+        raise Skip("nenašel jsem v PDF údaj: tabulka pohybů")
+    x = {}
+    for w in table["words"]:
+        x.setdefault(w["text"], w)
+    if "Příjmy" not in x or "Výdaje" not in x:
+        raise Skip("nenašel jsem v PDF údaj: tabulka pohybů")
+    lines = [l for l in lines if l["y"] < table["y"]]
+    text = "\n".join(l["text"] for l in lines)
+
+    iban = "".join(find_value(r"IBAN\s+(CZ[0-9]{2}(?: ?[0-9]{4}){5})", text, "IBAN").group(1).split())
+    prefix, number = iban[8:14].lstrip("0"), iban[14:24].lstrip("0")
+    period = find_value(r"Období výpisu\s+" + UC_DATE + r"\s*-\s*" + UC_DATE, text, "Období výpisu")
+    h = {
+        "account": (prefix + "-" if prefix else "") + number + "/" + iban[4:8],
+        "currency": find_value(r"Měna\s+([A-Z]{3})", text, "Měna").group(1),
+        "name": "",
+        "opening": uc_dec(find_value(r"Počáteční zůstatek\s+" + UC_NUM, text, "Počáteční zůstatek").group(1)),
+        "credit": abs(uc_dec(find_value(r"Příjmy\s+" + UC_NUM, text, "Příjmy").group(1))),
+        "debit": abs(uc_dec(find_value(r"Výdaje\s+" + UC_NUM, text, "Výdaje").group(1))),
+        "closing": uc_dec(find_value(r"Konečný zůstatek\s+" + UC_NUM, text, "Konečný zůstatek").group(1)),
+        "number": int(find_value(r"Číslo výpisu / rok\s+([0-9]+)\s*/\s*[0-9]{4}", text, "Číslo výpisu").group(1)),
+        "date_from": to_date(period.group(1)),
+        "date_to": to_date(period.group(2)),
+        # sloupce částek: levý okraj nadpisu "Příjmy", levý a pravý okraj nadpisu "Výdaje"
+        "columns": (x["Příjmy"]["x0"], x["Výdaje"]["x0"], x["Výdaje"]["x1"]),
+    }
+    # název účtu je první řádek adresy vpravo, mezi řádkem s IBAN a řádkem "Strana"
+    top = next(l["y"] for l in lines if "IBAN" in l["text"])
+    bottom = next((l["y"] for l in lines if l["text"].startswith("Strana")), table["y"])
+    address = lines_of([w for w in words if w["x0"] > page.width * 0.5 and top + 3 < w["y"] < bottom - 3])
+    if address:
+        h["name"] = address[0]["text"]
+    credit_n = re.search(r"Počet kreditních obratů\s+([0-9]+)", text)
+    debit_n = re.search(r"Počet debetních obratů\s+([0-9]+)", text)
+    if credit_n and debit_n:
+        h["count_credit"], h["count_debit"] = int(credit_n.group(1)), int(debit_n.group(1))
+    return h
+
+
+def uc_layout(lines):
+    head = next((l for l in lines if l["text"].startswith(UC_TABLE_HEAD)), None)
+    if not head:
+        return None
+    x = {}
+    for w in head["words"]:
+        x.setdefault(w["text"], w["x0"])
+    if "Valuta" not in x or "Transakce" not in x:
+        return None
+    footer = [l["y"] for l in lines if l["y"] > head["y"]
+              and l["text"].startswith("UniCredit Bank Czech Republic and Slovakia")]
+    return head["y"] + 4, (min(footer) if footer else None), [x["Valuta"] - 3, x["Transakce"] - 3]
+
+
+def uc_split(rows):
+    """Pohyb začíná datem ve sloupci Datum; patří k němu všechno až do dalšího data.
+    Tabulka končí řádkem "Konečný zůstatek"."""
+    words = [w for row in rows for w in row["words"]]
+    anchors = sorted((w for w in words if w["col"] == 0 and DATE_RE.match(w["text"])), key=lambda w: w["y"])
+    blocks = [{"anchor": a, "words": []} for a in anchors]
+    for w in words:
+        i = sum(1 for a in anchors if a["y"] - UC_HEAD_TOL <= w["y"]) - 1
+        if i >= 0:
+            blocks[i]["words"].append(w)
+    out = []
+    for b in blocks:
+        first = sorted((w for w in b["words"] if w["col"] == 2 and w["y"] - b["anchor"]["y"] <= UC_HEAD_TOL),
+                       key=lambda w: w["x0"])
+        if " ".join(w["text"] for w in first).startswith("Konečný zůstatek"):
+            break
+        out.append(b)
+    return out
+
+
+def uc_transaction(block, h, seq):
+    anchor, words = block["anchor"], block["words"]
+    if not words:  # dvě data ve sloupci Datum těsně pod sebou
+        raise ValueError("pohyb č. {}: nečekané rozložení sloupce Datum".format(seq))
+    if max(w["y"] for w in words) - anchor["y"] > 5000:  # stránky jsou v y posunuté o 10000
+        raise ValueError("pohyb č. {}: pokračuje na další straně, to převodník neumí".format(seq))
+    credit_x0, debit_x0, debit_x1 = h["columns"]
+    found = [w for w in words if w["col"] == 2 and w["y"] - anchor["y"] <= UC_HEAD_TOL
+             and UC_AMOUNT_RE.match(w["text"]) and w["x1"] > credit_x0]
+    if len(found) != 1:
+        raise ValueError("pohyb č. {}: nenašel jsem částku".format(seq))
+    amount = uc_dec(found[0]["text"])
+    in_credit = found[0]["x1"] < debit_x0
+    if found[0]["x1"] > debit_x1 + UC_DEBIT_EDGE or in_credit == found[0]["text"].startswith("-"):
+        raise ValueError("pohyb č. {}: částka je v nečekaném sloupci".format(seq))
+
+    posted = to_date(anchor["text"])
+    valuta = " ".join(w["text"] for w in sorted(words, key=lambda w: (w["y"], w["x0"])) if w["col"] == 1)
+    if valuta and not DATE_RE.match(valuta):
+        raise ValueError("pohyb č. {}: nečekaný text ve sloupci Valuta".format(seq))
+
+    texts = [l["text"] for l in lines_of([w for w in words if w["col"] == 2 and w is not found[0]])]
+    title, rest = (texts[0] if texts else ""), texts[1:]
+
+    def labelled(label):
+        return next((t[len(label):].strip() for t in rest if t.startswith(label)), "")
+
+    account = labelled("Číslo účtu:").replace(" ", "")
+    sym = {"V": "", "K": "", "S": ""}
+    if any(UC_CARD_RE.match(t) for t in rest):
+        # platba kartou / výběr z bankomatu: po řádku s původní částkou ("CZK 250,00")
+        # následuje "číslo terminálu, obchodník" a "město, země"
+        i = next((i for i, t in enumerate(rest) if UC_ORIGINAL_RE.match(t)), None)
+        place = rest[i + 1] if i is not None and i + 1 < len(rest) else ""
+        m = UC_TERMINAL_RE.match(place)
+        if m:
+            place = m.group(1)
+        desc = place or title
+        if place and "bankomat" in title.lower():
+            desc = "Bankomat " + place
+    else:
+        # u výdaje je protistranou příjemce, u příjmu plátce
+        names = ("Příjemce:", "Plátce:") if amount < 0 else ("Plátce:", "Příjemce:")
+        desc = labelled(names[0]) or labelled(names[1]) or title
+        for t in rest:
+            if not UC_SYM_LINE_RE.match(t):
+                continue
+            for m in UC_SYM_RE.finditer(t):
+                key, value = m.group(1)[0], m.group(2)
+                if len(value) > 10:
+                    raise ValueError("pohyb č. {}: symbol delší než 10 číslic".format(seq))
+                if sym[key] and sym[key].lstrip("0") != value.lstrip("0"):
+                    raise ValueError("pohyb č. {}: stejný symbol je na výpisu dvakrát s různou hodnotou".format(seq))
+                if not sym[key]:
+                    sym[key] = value
+        if len(sym["K"].lstrip("0")) > 4:
+            raise ValueError("pohyb č. {}: konstantní symbol delší než 4 číslice".format(seq))
+
+    return {
+        "amount": amount, "currency": h["currency"], "fee": "",
+        "posted": posted, "valuta": to_date(valuta) if valuta else posted,
+        "account": account if account_complete(account) else "",
+        "vs": sym["V"], "ks": sym["K"], "ss": sym["S"], "desc": desc,
+        # výpis nemá ID pohybu: číslo dokladu = rok (2 číslice) + číslo výpisu (3) + pořadí pohybu (4)
+        "code": "{:02d}{:03d}{:04d}".format(h["date_to"].year % 100, h["number"] % 1000, seq),
+    }
+
+
+def parse_uc(pdf):
+    h = uc_header(pdf)
+    blocks = uc_split(table_words(pdf, uc_layout))
+    return h, [uc_transaction(b, h, i + 1) for i, b in enumerate(blocks)]
+
+
 # ================================================================ rozpoznání banky
 
 BANKS = [
@@ -570,6 +748,7 @@ BANKS = [
     ("Raiffeisenbank", ("RZBCCZPP", "Raiffeisenbank a.s."), parse_rb),
     ("Fio banka", ("FIOBCZPP", "Fio banka, a.s."), parse_fio),
     ("Česká spořitelna", ("GIBACZPX", "Česká spořitelna, a.s."), parse_cs),
+    ("UniCredit Bank", ("BACXCZPP", "UniCredit Bank Czech Republic and Slovakia"), parse_uc),
 ]
 
 

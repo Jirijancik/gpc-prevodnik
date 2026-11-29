@@ -8,7 +8,8 @@ import { extractPageWords } from "./pywords.js";
 pdfjs.GlobalWorkerOptions.workerSrc = new URL("../../vendor/pdfjs/pdf.worker.min.mjs", import.meta.url).href;
 
 // bytes: Uint8Array of one PDF -> PageWords[] (pages 1..n). The document is always destroyed afterwards.
-export async function loadPages(bytes) {
+// options.fileDescents = false keeps pdf.js's own font descents (tests compare the two paths).
+export async function loadPages(bytes, { fileDescents = true } = {}) {
   const boxes = new PageBoxes(bytes); // reads the original bytes; pdf.js gets (and detaches) a copy
   const loadingTask = pdfjs.getDocument({
     data: bytes.slice(), // pdf.js transfers (detaches) the buffer it is given
@@ -30,6 +31,7 @@ export async function loadPages(bytes) {
       } catch (e) {
         throw new Error(`stránka ${n}: nelze spolehlivě zjistit rozměry stránky (${e.message})`);
       }
+      if (fileDescents) box.descentOf = boxes.fontDescents(page.ref);
       pages.push(await extractPageWords(pdfjs, page, box));
       page.cleanup();
     }
@@ -309,6 +311,141 @@ class PageBoxes {
     return { mediaBox, rotate: rot };
   }
 }
+
+// ---- Font descents from the file itself ----------------------------------------------------------------
+// pdfminer puts a glyph box at descent + rise .. descent + rise + size, with the descent taken from the PDF:
+// the FontDescriptor's /Descent (Type0: of DescendantFonts[0]), or its built-in metrics for a standard
+// font name. pdf.js replaces the descriptor value with the embedded font's own (hhea) metrics, so its
+// `descent` can differ. Here the pdfminer value is read from the file; whenever that is not certain the
+// result is null and pywords.js keeps the pdf.js value. Unlike forPage, nothing here throws.
+
+// pdfminer fontmetrics.FONT_METRICS: Descent per name (Symbol and ZapfDingbats have none: 0).
+const STANDARD_DESCENT = new Map([
+  ...["Courier", "Courier-Bold", "Courier-BoldOblique", "Courier-Oblique", "CourierNew", "CourierNew,Italic",
+    "CourierNew,Bold", "CourierNew,BoldItalic"].map((n) => [n, -194]),
+  ...["Helvetica", "Helvetica-Bold", "Helvetica-BoldOblique", "Helvetica-Oblique", "Arial", "Arial,Italic",
+    "Arial,Bold", "Arial,BoldItalic"].map((n) => [n, -207]),
+  ...["Times-Bold", "Times-BoldItalic", "Times-Italic", "Times-Roman", "TimesNewRoman", "TimesNewRoman,Italic",
+    "TimesNewRoman,Bold", "TimesNewRoman,BoldItalic"].map((n) => [n, -217]),
+  ["Symbol", 0], ["ZapfDingbats", 0],
+]);
+const CID_SUBTYPES = new Set(["CIDFontType0", "CIDFontType2"]);
+
+Object.assign(PageBoxes.prototype, {
+  // Page ref -> (pdf.js font object) => descent in text space units (pdfminer get_descent()) | null.
+  fontDescents(ref) {
+    let fonts;
+    try {
+      fonts = this.pageFonts(ref);
+    } catch {
+      return () => null;
+    }
+    return (f) => {
+      try {
+        if (!f || typeof f.name !== "string") return null;
+        // Every font of the page (and its forms) that pdf.js could have given this name; they must agree.
+        const hits = fonts.filter((x) => x.composite === (f.composite === true) && x.names.has(f.name));
+        if (hits.length === 0 || hits.some((x) => x.descent === null || x.descent !== hits[0].descent)) return null;
+        return hits[0].descent * 0.001; // pdfminer vscale
+      } catch {
+        return null;
+      }
+    };
+  },
+
+  // Fonts of the page's /Resources (inherited through the page tree, pdfminer INHERITABLE_ATTRS) and of the
+  // resources of the form XObjects reachable from them. -> [{ names, composite, descent: number | null }]
+  pageFonts(ref) {
+    if (!ref) throw new Error("bez odkazu");
+    let res = null;
+    const seen = new Set();
+    for (let node = { t: "ref", num: ref.num, gen: ref.gen }; node;) {
+      const key = `${node.num} ${node.gen}`;
+      if (seen.has(key) || seen.size > 64) throw new Error("cyklus");
+      seen.add(key);
+      const dict = this.dictOf(node);
+      if (dict.has("Resources")) {
+        res = this.dictOf(dict.get("Resources"));
+        break;
+      }
+      const parent = dict.get("Parent");
+      node = parent?.t === "ref" ? parent : null;
+    }
+    const out = [];
+    const done = new Set();
+    const walk = (resources, depth) => {
+      if (!resources || depth > 16) return;
+      const fontDict = resources.get("Font");
+      for (const spec of fontDict ? this.dictOf(fontDict).values() : []) {
+        try {
+          out.push(this.fontInfo(spec));
+        } catch {
+          // unreadable font entry: it cannot be matched, so a pdf.js font using it keeps pdf.js's descent
+        }
+      }
+      const xobjs = resources.get("XObject");
+      if (!xobjs) return;
+      for (const x of this.dictOf(xobjs).values()) {
+        if (x?.t === "ref") {
+          const key = `${x.num} ${x.gen}`;
+          if (done.has(key)) continue;
+          done.add(key);
+        }
+        const xd = this.resolve(x);
+        if (xd?.t !== "dict" || this.resolve(xd.v.get("Subtype"))?.v !== "Form") continue;
+        // a form without /Resources uses the page's (pdfminer do_Do), already listed
+        if (xd.v.has("Resources")) walk(this.dictOf(xd.v.get("Resources")), depth + 1);
+      }
+    };
+    walk(res, 0);
+    return out;
+  },
+
+  dictOf(v) {
+    const d = this.resolve(v);
+    if (d?.t !== "dict") throw new Error("není slovník");
+    return d.v;
+  },
+
+  // One font resource -> { names: what pdf.js may call it, composite, descent: the pdfminer /Descent | null }.
+  fontInfo(spec) {
+    let dict = this.dictOf(spec);
+    const name = (d, k) => {
+      const v = this.resolve(d.get(k));
+      return v?.t === "name" ? v.v : null;
+    };
+    const subtype = name(dict, "Subtype");
+    const composite = subtype === "Type0";
+    if (composite) {
+      const df = this.resolve(dict.get("DescendantFonts"));
+      if (df?.t !== "arr" || df.v.length === 0) throw new Error("DescendantFonts");
+      dict = this.dictOf(df.v[0]);
+    }
+    const sub = composite ? name(dict, "Subtype") : subtype;
+    const base = name(dict, "BaseFont");
+    const descriptor = dict.has("FontDescriptor") ? this.resolve(dict.get("FontDescriptor")) : null;
+    const names = new Set();
+    if (base !== null) {
+      names.add(base);
+      names.add(base.replace(/[,_]/g, "-")); // pdf.js normalizeFontName for a font without a descriptor
+    }
+    if (descriptor?.t === "dict") {
+      const fn = name(descriptor.v, "FontName");
+      if (fn !== null) names.add(fn);
+    }
+    let descent = null;
+    if (sub === "Type3" || (composite && !CID_SUBTYPES.has(sub))) {
+      descent = null; // pdfminer: font bbox and matrix (Type3), or not a CID font: not reproduced
+    } else if (!composite && !CID_SUBTYPES.has(sub) && base !== null && STANDARD_DESCENT.has(base)) {
+      descent = STANDARD_DESCENT.get(base); // PDFType1Font: built-in metrics win over the descriptor
+    } else if (descriptor?.t === "dict") {
+      // pdfminer num_value(descriptor.get("Descent", 0)): not a number -> 0; a positive value is negated
+      const d = this.resolve(descriptor.v.get("Descent"));
+      descent = d?.t === "num" ? (d.v > 0 ? -d.v : d.v) : 0;
+    }
+    return { names, composite, descent };
+  },
+});
 
 // Comparable plain form of a parsed value (references shown as such, not followed).
 function plain(v) {

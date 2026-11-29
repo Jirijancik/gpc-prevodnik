@@ -1,6 +1,7 @@
 // Tiny PDF writer for the synthetic pdf.js tests. No font files: only the standard 14 fonts Helvetica and
-// Helvetica-Bold, which pdf.js and pdfminer both measure from built-in metrics with the same descent (they
-// disagree for Courier). Everything is built in memory; nothing is written to disk. Invented text only.
+// Helvetica-Bold, which pdf.js and pdfminer both measure from built-in metrics with the same descent (pdf.js
+// alone disagrees for Courier; tests/fontcases.js covers the descent read from the file). Everything is built
+// in memory; nothing is written to disk. Invented text only.
 //
 // buildPdf({
 //   pages: [{ content, mediaBox?, cropBox?, rotate?, extra?, forms? }],   // content: PDF content stream (latin-1)
@@ -133,6 +134,75 @@ export function buildPdf({ pages, pagesExtra = "", objStm = false, update = null
     startxref = pos();
     let x = "xref\n";
     nums.forEach((num, i) => { x += `${num} 1\n${String(offs[i]).padStart(10, "0")} 00000 n \n`; });
+    parts.push(latin1(x + `trailer\n<< /Size ${size} /Root 1 0 R /Prev ${prev} >>\nstartxref\n${startxref}\n%%EOF\n`));
+  }
+  return concat(parts);
+}
+
+// buildRawPdf({ [objNum]: dictString | { dict, stream } }, options) -> Uint8Array: the objects as given (object 1
+// must be the catalog). A stream's /Length is added to its dict. Numbers must be 1..n.
+// options.packed: numbers of non-stream objects put into one object stream (then a cross-reference stream),
+// packFilter: "FlateDecode" (default) or "ASCIIHexDecode"; options.update: { [objNum]: dictString } appended
+// as an incremental update.
+export function buildRawPdf(objects, { packed = [], packFilter = "FlateDecode", update = null } = {}) {
+  const nums = Object.keys(objects).map(Number).sort((a, b) => a - b);
+  if (nums.some((n, i) => n !== i + 1)) throw new Error("buildRawPdf: objects must be numbered 1..n");
+  const parts = [latin1("%PDF-1.7\n%\xe2\xe3\xcf\xd3\n")];
+  const pos = () => parts.reduce((n, p) => n + p.length, 0);
+  const write = (num, o) => {
+    const at = pos();
+    if (typeof o === "string") {
+      parts.push(latin1(`${num} 0 obj\n${o}\nendobj\n`));
+    } else {
+      const data = typeof o.stream === "string" ? latin1(o.stream) : o.stream;
+      const dict = o.dict.replace(/>>\s*$/, ` /Length ${data.length} >>`);
+      parts.push(latin1(`${num} 0 obj\n${dict}\nstream\n`), data, latin1("\nendstream\nendobj\n"));
+    }
+    return at;
+  };
+  let size = nums.length + 1;
+  let startxref;
+  if (packed.length === 0) {
+    const offs = nums.map((num) => write(num, objects[num]));
+    startxref = pos();
+    let x = `xref\n0 ${size}\n0000000000 65535 f \n`;
+    for (const o of offs) x += `${String(o).padStart(10, "0")} 00000 n \n`;
+    parts.push(latin1(x + `trailer\n<< /Size ${size} /Root 1 0 R >>\nstartxref\n${startxref}\n%%EOF\n`));
+  } else {
+    const stmNum = nums.length + 1;
+    const xrefNum = nums.length + 2;
+    size = nums.length + 3;
+    const entries = new Map([[0, [0, 0, 65535]]]);
+    for (const num of nums) if (!packed.includes(num)) entries.set(num, [1, write(num, objects[num]), 0]);
+    let head = "", body = "";
+    packed.forEach((num, i) => {
+      head += `${num} ${body.length} `;
+      body += objects[num] + "\n";
+      entries.set(num, [2, stmNum, i]);
+    });
+    const raw = latin1(head + body);
+    const data = packFilter === "FlateDecode" ? zlibSync(raw)
+      : latin1(Array.from(raw, (b) => b.toString(16).padStart(2, "0")).join("") + ">");
+    entries.set(stmNum, [1, write(stmNum, {
+      dict: `<< /Type /ObjStm /N ${packed.length} /First ${head.length} /Filter /${packFilter} >>`, stream: data,
+    }), 0]);
+    startxref = pos();
+    entries.set(xrefNum, [1, startxref, 0]);
+    const rows = new Uint8Array(size * 7);
+    for (let n = 0; n < size; n++) {
+      const [t, f2, f3] = entries.get(n);
+      rows.set([t, (f2 >>> 24) & 255, (f2 >>> 16) & 255, (f2 >>> 8) & 255, f2 & 255, (f3 >>> 8) & 255, f3 & 255], n * 7);
+    }
+    write(xrefNum, { dict: `<< /Type /XRef /Size ${size} /W [1 4 2] /Root 1 0 R >>`, stream: rows });
+    parts.push(latin1(`startxref\n${startxref}\n%%EOF\n`));
+  }
+  if (update) {
+    const changed = Object.keys(update).map(Number).sort((a, b) => a - b);
+    const offs = changed.map((num) => write(num, update[num]));
+    const prev = startxref;
+    startxref = pos();
+    let x = "xref\n";
+    changed.forEach((num, i) => { x += `${num} 1\n${String(offs[i]).padStart(10, "0")} 00000 n \n`; });
     parts.push(latin1(x + `trailer\n<< /Size ${size} /Root 1 0 R /Prev ${prev} >>\nstartxref\n${startxref}\n%%EOF\n`));
   }
   return concat(parts);

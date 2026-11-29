@@ -80,6 +80,16 @@ async function pageChars(pdfjs, page, geom) {
   const { styles } = await page.getTextContent({ disableNormalization: true });
   const chars = [];
   const fonts = new Map();
+  // Font descent: the value pdfminer reads from the file (geom.descentOf, pdf-loader.js) when it is certain,
+  // else pdf.js's own. Cached per pdf.js font.
+  const descents = new Map();
+  const descentOf = (name, f) => {
+    if (!descents.has(name)) {
+      const d = geom.descentOf?.(f) ?? styles[name]?.descent;
+      descents.set(name, Number.isFinite(d) ? d : 0); // pdf.js gives NaN for a font without any metrics
+    }
+    return descents.get(name);
+  };
   const fontObj = (name) => {
     if (!fonts.has(name)) {
       let f;
@@ -111,7 +121,7 @@ async function pageChars(pdfjs, page, geom) {
     const scaling = s.scaling * 0.01;
     const charspace = s.cs * scaling;
     const wordspace = f.composite === true ? 0 : s.ws * scaling;
-    const descent = (styles[s.font]?.descent ?? 0) * fontsize;
+    const descent = descentOf(s.font, f) * fontsize;
     const dxscale = 0.001 * fontsize * scaling;
     const fm0 = f.fontMatrix?.[0] ?? 0.001;
     let x = s.lx;
@@ -295,6 +305,7 @@ export async function extractPageWords(pdfjs, page, box) {
     throw new Error("chybí rozměry stránky (MediaBox, Rotate)");
   }
   const geom = pageGeometry(box.mediaBox, box.rotate);
+  if (typeof box.descentOf === "function") geom.descentOf = box.descentOf;
   const chars = await pageChars(pdfjs, page, geom);
   return { width: geom.width, height: geom.height, words: charsToWords(chars) };
 }

@@ -1,6 +1,6 @@
 # gpc-prevodnik: architecture
 
-Browser port of `reference/vypisy_pdf_na_gpc.py` (Raiffeisenbank + Fio + Česká spořitelna PDF statements → GPC/ABO files).
+Browser port of `reference/vypisy_pdf_na_gpc.py` (Raiffeisenbank + Fio + Česká spořitelna + UniCredit Bank PDF statements → GPC/ABO files).
 Static site on GitHub Pages, no server, no build step, nothing to install. The Python script stays in the
 repo as the behavioural reference: **when this document and the Python disagree, the Python wins**, except
 for the deviations listed in §7.
@@ -15,9 +15,10 @@ for the deviations listed in §7.
   in the browser and in Node 22.
 - No dependencies in `package.json`. Third-party code exists only under `site/vendor/`.
 - A package edits only the files it owns (§5). Needs outside it go to the orchestrator.
-- Spike already done (pdf.js 6.5.438, Node 22.21): the word extraction in Appendix A reproduces pdfplumber's
-  words for all 8 test PDFs (6 957 upright words: same text, same order; x exact; `top` exact for Raiffeisen and
-  within 0.048 pt for Fio body text, 0.105 pt max on a 55 pt glyph).
+- Word extraction (pdf.js 6.5.438, Node 22.21) reproduces pdfplumber's words for all 14 test PDFs of the four
+  banks (11 867 upright words: same text, same order; |Δx| ≤ 0.00003, |Δtop| ≤ 0.000005). `top` depends on
+  the font descent, which is read from the file as pdfminer does (§2.3); with pdf.js's own descent it was off
+  by up to 0.105 pt (Fio) and 1.79 pt (UniCredit, embedded TrueType fonts).
 
 ## 1. Layout, modules, contracts
 
@@ -32,6 +33,7 @@ site/                         the ONLY folder deployed to Pages
     bank-rb.js      Raiffeisenbank reader (port of rb_*)
     bank-fio.js     Fio reader (port of fio_*)
     bank-cs.js      Česká spořitelna reader (port of cs_*; the "Česká spořitelna" section of reference/vypisy_pdf_na_gpc.py)
+    bank-uc.js      UniCredit Bank reader (port of uc_*; the "UniCredit Bank" section of reference/vypisy_pdf_na_gpc.py)
     banks.js        BANKS registry + detectBank
     cp1250.js       Windows-1250 encoder
     gpc.js          074/075 line writer, file bytes
@@ -68,7 +70,8 @@ package.json  README.md  LICENSE  .gitignore
   opening: int, closing: int,          // signed
   credit: int, debit: int,             // >= 0
   number: int, dateFrom: Date3, dateTo: Date3,
-  countDebit?: int, countCredit?: int }  // Česká spořitelna only, when the statement prints its item count
+  countDebit?: int, countCredit?: int,   // Česká spořitelna and UniCredit Bank, when the statement prints its item count
+  columns?: [number, number, number] }   // UniCredit Bank only: table head Příjmy.x0, Výdaje.x0, Výdaje.x1
 // Txn
 { posted: Date3, valuta: Date3, amount: int /*signed*/, currency: string, fee: string,
   account: string /* "" | "123-456/0100" | IBAN */, vs: string, ks: string, ss: string,
@@ -102,17 +105,18 @@ export function accountComplete(acc);
 export function cmpStr(a, b);                 // code-point order, returns -1/0/1
 
 // pdf-loader.js
-export async function loadPages(bytes /*Uint8Array*/);   // -> PageWords[]; destroys the document
+export async function loadPages(bytes /*Uint8Array*/, { fileDescents = true } = {}); // -> PageWords[]; destroys the document
 // pywords.js
-export async function extractPageWords(pdfjs, page);     // -> PageWords
+export async function extractPageWords(pdfjs, page, box); // box: { mediaBox, rotate, descentOf? } -> PageWords
 export function charsToWords(chars, xTol = 1.5, yTol = 3); // pure; chars: {text,x0,x1,top,upright}[] -> Word[]
 
-// bank-rb.js / bank-fio.js / bank-cs.js
+// bank-rb.js / bank-fio.js / bank-cs.js / bank-uc.js
 export function parseRb(pages);    // PageWords[] -> { header, txns }
 export function parseFio(pages);
 export function parseCs(pages);
+export function parseUc(pages);
 // banks.js
-export const BANKS;                // [{ name: "Raiffeisenbank", marks: [...], parse }, { name: "Fio banka", ... }, { name: "Česká spořitelna", ... }]
+export const BANKS;                // [{ name: "Raiffeisenbank", marks: [...], parse }, { name: "Fio banka", ... }, { name: "Česká spořitelna", ... }, { name: "UniCredit Bank", ... }]
 export function detectBank(page0); // -> { name, parse } or throw SkipError
 
 // cp1250.js
@@ -158,12 +162,13 @@ Message texts (must match the Python strings):
 | ok `message` | `` `${name} → ${outName}  (${notes.join(", ")})` `` (two spaces before `(`) |
 | `notes` | bank, `` `${n} pohybů` ``, currency, `` `výpis č. ${number}` ``, `` `${fmtDate(from)}–${fmtDate(to)}` ``, `` `zůstatek ${money(opening)} → ${money(closing)}` ``, and if any txn has `fee`: `` `POZOR: u ${k} pohybů je vyplněn sloupec Poplatek, zkontrolujte` `` |
 | duplicate | `` `stejný výpis jako ${firstName} (duplicitní soubor)` `` |
-| unknown bank | `není to výpis z podporované banky (Raiffeisenbank, Fio banka, Česká spořitelna)` |
+| unknown bank | `není to výpis z podporované banky (Raiffeisenbank, Fio banka, Česká spořitelna, UniCredit Bank)` |
 | no words on the first page (scan), skip | `PDF neobsahuje žádný text, pravděpodobně jde o sken.` (JS only) |
 | pdf.js `PasswordException` (matched by `error.name`), error | `PDF se nepodařilo přečíst: soubor je chráněný heslem, nejdřív ho uložte bez hesla.` (JS only) |
 | pdf.js `InvalidPDFException` (matched by `error.name`), error | `PDF se nepodařilo přečíst: soubor je poškozený nebo to není PDF.` (JS only) |
 | check failed | `` `načtené pohyby nesedí s výpisem (${problems.join("; ")}), soubor .gpc nevytvořen. Načteno pohybů: ${n}` `` with problems `` `výdaje ${money(debit)} místo ${money(h.debit)}` ``, `` `příjmy ${money(credit)} místo ${money(h.credit)}` ``, `konečný zůstatek nesedí`, `` `počet pohybů ${nDebit} výdajů a ${nCredit} příjmů místo ${h.countDebit} a ${h.countCredit}` `` (only when `h.countDebit` is set; `nCredit` = all items minus debits), `` `pohyby v jiné měně než účet: ${codes.join(", ")}` `` |
 | ČS reader, error | `` `pohyb č. ${seq}: nečekaná poloha symbolu na výpisu` ``, `` `pohyb č. ${seq}: symbol delší než 4 číslice v řádku konstantního symbolu` ``, `` `pohyb č. ${seq}: pokračuje na další straně, to převodník neumí` `` |
+| UC reader, error | `` `pohyb č. ${seq}: nenašel jsem částku` ``, `` `pohyb č. ${seq}: částka je v nečekaném sloupci` ``, `` `pohyb č. ${seq}: nečekaný text ve sloupci Valuta` ``, `` `pohyb č. ${seq}: symbol delší než 10 číslic` ``, `` `pohyb č. ${seq}: pokračuje na další straně, to převodník neumí` ``, `` `pohyb č. ${seq}: nečekané rozložení sloupce Datum` ``, `` `pohyb č. ${seq}: stejný symbol je na výpisu dvakrát s různou hodnotou` ``, `` `pohyb č. ${seq}: konstantní symbol delší než 4 číslice` `` |
 
 ### Python → JS porting rules (text.js, bank-*.js, gpc.js, convert.js)
 
@@ -188,7 +193,7 @@ Port function by function, same order of operations, same constants. Traps:
 | float thresholds (`<= 2.0`, `r1 + 2`, `r2 - 1.5`, `abs(...) <= 3`, `x0 - 3`, `- 70`, `* 0.55`, `* 0.5`) | identical literals and operators; JS numbers are the same IEEE doubles. |
 
 `detect_bank` uses `page.extract_text()` in Python. JS: `linesOf(pageWords(pages[0])).map(l => l.text).join("\n")`
-and the same `marks` substring test (all four marks survive word joining on the known layouts).
+and the same `marks` substring test (all marks survive word joining on the known layouts).
 
 **cp1250.js**: hard-code the 128-character table for bytes 0x80–0xFF, generated once with
 `python3 -c "print(repr(bytes(range(128,256)).decode('cp1250', errors='replace')))"` (the five undefined bytes
@@ -208,7 +213,7 @@ one box per cell, not per word. Validated reference implementation: Appendix A.
 
 Per page: `ol = await page.getOperatorList({ annotationMode: pdfjs.AnnotationMode.DISABLE })` (pdfminer
 ignores annotation appearances) and `styles = (await page.getTextContent({ disableNormalization: true })).styles`
-(only source of font `descent` in pdf.js 6; `commonObjs` fonts no longer expose it).
+(pdf.js's font `descent`, used only when the file gives none, §2.3).
 
 Interpret `ol.fnArray/argsArray` with this state (all of it saved/restored as one object by `save`/`restore`):
 `ctm`, `tm`, `x`, `y`, `lineX`, `lineY`, `charSpacing`, `wordSpacing`, `hScale` (=1), `leading`, `rise`,
@@ -237,7 +242,8 @@ Matrices are `[a,b,c,d,e,f]`, row-vector convention: `apply(m,x,y) = [x*a+y*c+e,
 Matrix arguments arrive as 6 separate numbers **or** as one array-like (`argsArray[i][0]` is a typed array
 in 6.x for `setTextMatrix` and the form matrix): normalise with a helper. Ignore every other op.
 
-`show(glyphs)`: `M = mul(tm, ctm)`, `hs = hScale * fontDir`, `desc = (styles[fontName]?.descent ?? 0) * fontSize`,
+`show(glyphs)`: `M = mul(tm, ctm)`, `hs = hScale * fontDir`, `desc = descent(fontName) * fontSize` (descent: the
+file value from `box.descentOf(font)`, else `styles[fontName].descent`, else 0 when not a finite number),
 `upright = M[0]*M[3]*hScale > 0 && M[1]*M[2] <= 0`, `xo = 0`. For each element:
 - number `n` (TJ adjustment): `xo -= n * fontSize / 1000`
 - glyph `g`: `w = g.width * fontSize * fm0`;
@@ -272,6 +278,26 @@ The same two lines work in the browser (real module worker) and in Node (pdf.js 
 worker file in-process). `getDocument({ data: bytes.slice(), disableFontFace: true, useSystemFonts: false,
 isEvalSupported: false, useWorkerFetch: false, verbosity: 0 })`; never set `cMapUrl`, `standardFontDataUrl`
 or `wasmUrl` (no fetches). Pages sequentially 1..n, then `await loadingTask.destroy()`.
+
+Two things are read from the PDF bytes themselves by a small strict object reader (`PageBoxes`: every
+`N G obj`, Flate object streams, all versions of an object must agree):
+- **Page box**: the raw `/MediaBox` and `/Rotate` (inherited), checked against pdf.js's `view`/`rotate`;
+  anything unreadable or inconsistent throws (CHYBA).
+- **Font descent** (`fontDescents(pageRef)` → `descentOf(fontObject)`, passed to pywords.js in the box).
+  pdf.js replaces the descriptor's /Descent with the embedded font's hhea metrics; pdfminer does not.
+  For the page's /Resources (inherited through the page tree) and the resources of the form XObjects
+  reachable from them, each font gives `{ names, composite, descent }`, as pdfminer.six reads it:
+  Type0 → DescendantFonts[0]; Type1/MMType1/TrueType whose BaseFont is in pdfminer's FONT_METRICS →
+  its built-in Descent (Courier −194, Helvetica/Arial −207, Times −217, Symbol/ZapfDingbats 0);
+  otherwise the FontDescriptor's /Descent (not a number → 0, positive → negated), × 0.001.
+  A pdf.js font matches a resource font when `composite` agrees and its `name` is the BaseFont, its
+  normalised form (`,`/`_` → `-`) or the descriptor's FontName. The file value is used only when there is
+  at least one match and all matches give the same number; otherwise, and for Type3 fonts, fonts without a
+  descriptor (non-standard names), fonts whose versions disagree (incremental update) or that sit in an object
+  stream the reader cannot unpack, pdf.js's value stays. An unreadable font entry is skipped (the other fonts
+  keep their file value); an unreadable page or resource dictionary disables the lookup for the page. It never
+  throws.
+  `loadPages(bytes, { fileDescents: false })` turns it off (tests compare both paths).
 Node prints three harmless `Warning:` lines at import (canvas / DOMMatrix / Path2D polyfills).
 
 ### 2.4 Vendoring (tools/vendor.sh, idempotent)
@@ -293,7 +319,7 @@ The script works in a temp dir, verifies the hashes, and writes `site/vendor/REA
 - `tools/dump_words.py <pdfDir> <out.json>`: pdfplumber dump → `test-data/words.json`,
   `{ [pdfName]: [{ width, height, words: [{text,x0,x1,top}] }] }`, upright words only, pdfplumber order, unrounded floats.
 - `words.test.js` (real pdf.js → words vs `words.json`): per page same count, same texts in the same order,
-  `|Δx0|, |Δx1| ≤ 0.01`, `|Δtop| ≤ 0.15`.
+  `|Δx0|, |Δx1|, |Δtop| ≤ 1e-4` (measured: 3e-5 and 5e-6; losing the file descent fails it for Fio and UniCredit).
 - `golden.test.js` (no pdf.js): `convertBatch` with `loadPagesFn = name => words.json[name]` → every
   `expected/<stem>.gpc` byte-identical; `… (1).pdf` is `"skip"` with the duplicate message naming the original;
   processing order equals the Python order.
@@ -305,7 +331,7 @@ The script works in a temp dir, verifies the hashes, and writes `site/vendor/REA
 
 One page, Czech (`<html lang="cs">`), system font stack, light, sober; no framework, no external assets.
 
-- **Header**: `Převod bankovních výpisů z PDF do GPC`; under it `Raiffeisenbank, Fio banka a Česká spořitelna. Soubory se
+- **Header**: `Převod bankovních výpisů z PDF do GPC`; under it `Raiffeisenbank, Fio banka, Česká spořitelna a UniCredit Bank. Soubory se
   zpracují jen ve vašem prohlížeči, nikam se neodesílají.`
 - **Drop zone**: `Přetáhněte sem PDF výpisy` + button `Vybrat soubory…` (hidden `<input type=file multiple
   accept=".pdf,application/pdf">`; the button is the keyboard path). Highlight on dragover; prevent the browser
@@ -345,12 +371,22 @@ One page, Czech (`<html lang="cs">`), system font stack, light, sober; no framew
   `<a download>`, revoked afterwards.
 - **Help** (`<details>`, `Poznámky`): description max. 20 characters; foreign IBAN and card payments have
   zeros as counter-account; file encoding Windows-1250; a statement saved twice is converted once; when the
-  totals do not match no file is produced. Česká spořitelna notes: no transaction ID, so the document number is
+  totals do not match no file is produced. Česká spořitelna and UniCredit Bank notes: no transaction ID, so the document number is
   year, statement number and item order (`"{:02d}{:03d}{:04d}"` of end-date year % 100, number % 1000, order);
-  item count checked when the statement prints it; card and ATM payments: description is place and merchant,
+  item count checked when the statement prints it; Česká spořitelna only, card and ATM payments: description is place and merchant,
   value date is the transaction date; a symbol longer than 4 digits in the constant-symbol row is the specific
   symbol (ČS drops empty rows), a short specific symbol on a transfer without a constant symbol cannot be told
   apart and is stored as the constant symbol; a transaction whose rows continue on the next page is CHYBA.
+- **UniCredit Bank reader** (`bank-uc.js`, port of `uc_*`; rules from the "UniCredit Bank" section of the Python reference):
+  - **Detection**: marks `BACXCZPP` and `UniCredit Bank Czech Republic and Slovakia`, tested after the other three banks.
+  - **Header** (page 1, lines above the table line `Datum Valuta Transakce Příjmy Výdaje`, clustered with tolerance 3.0 because values sit up to 2.4 pt below the first word of their line): account from the IBAN (prefix, number, bank code), name = first line of the address block on the right, statement number from `Číslo výpisu / rok`, period from `Období výpisu`, currency from `Měna`, totals `Příjmy` and `Výdaje`, balances, and the optional item counts `Počet kreditních obratů` and `Počet debetních obratů`. Amounts use `.` as thousands separator and `,` as decimal mark.
+  - **Table**: columns Datum | Valuta | everything else. A transaction starts at each date in the Datum column and owns all words from 3 pt above that date up to the next date. The table ends at the `Konečný zůstatek` row; the page footer starts at the line `UniCredit Bank Czech Republic and Slovakia`.
+  - **Amounts**: read on the first row by their right edge. Credit if the edge is left of the `Výdaje` heading, debit otherwise. An edge more than 10 pt past that heading, or a minus sign that contradicts the column (a credit with `-`, a debit without it), is an error.
+  - **Value date**: the Valuta column when filled, else the posting date.
+  - **Description and counter account**: counter account from `Číslo účtu:`. Description = the counterparty name: for a debit `Příjemce:` first, then `Plátce:`; for a credit `Plátce:` first, then `Příjemce:`; else the first line (transaction type). Card payments (recognised by the masked card number line): description = merchant from the line after the original-amount line, with the terminal id prefix removed; ATM withdrawals get the prefix `Bankomat `.
+  - **Symbols**: `VS`, `KS`, `SS` or the long Czech labels, followed by digits, read only from lines that start with such a label (not followed by a letter); name and message lines are ignored. More than 10 digits is an error; the same symbol twice with different values (compared without leading zeros) is an error, with the same value the first one is kept; a constant symbol longer than 4 digits without its leading zeros is an error. Not searched in card payments. Unverified on real statements, because the samples had no symbols.
+  - **Document number**: no transaction ID, so as for Česká spořitelna (2-digit year, 3-digit statement number, 4-digit item order).
+  - A transaction whose lines continue on the next page is an error.
 - **Footer**: app version (`APP_VERSION` constant), link to the GitHub repository.
 - **Accessibility**: real `<button>`s, visible focus, `th scope`, AA contrast, layout usable at 360 px width.
 - **Privacy guard** in `index.html`:
@@ -428,7 +464,7 @@ scripts or styles (CSP). *Accept:* HTML validates; no `innerHTML` with file-deri
 keyboard-only flow works once WP8 runs it.
 
 **WP8 Integration.** `e2e.test.js` (§2.5) green; serve `site/` locally and verify in a browser: mixed drop of
-all 8 test PDFs gives 7 OK + 1 PŘESKOČENO, single download and ZIP produce files identical to
+all 14 test PDFs gives 13 OK + 1 PŘESKOČENO, single download and ZIP produce files identical to
 `test-data/expected`, a second batch and `Převést další soubory` behave per §3, a non-statement PDF and a corrupt file give
 PŘESKOČENO/CHYBA without breaking the batch, console clean under the CSP, zero network requests after load.
 Writes `pages.yml`. Reports every fix made outside its own files.
@@ -442,7 +478,7 @@ bank = new `bank-*.js` + entry in `BANKS` + golden files), the privacy statement
 | Risk | Detected by |
 |---|---|
 | pdf.js glyph positions / text differ from pdfminer on some font (kerning arrays, Type3, CID without ToUnicode) | `words.test.js` per page; on unseen PDFs the totals check turns most misreads into CHYBA |
-| Fio `top` differs by ≤ 0.048 pt (pdf.js reads descent from the font file, pdfminer from the descriptor); a value within that distance of a threshold could flip a row decision | `e2e.test.js` (byte-identical through real pdf.js) + `golden.test.js` (through Python words) both green |
+| A font whose descent the file lookup cannot settle (no descriptor, Type3, two fonts with one name) keeps pdf.js's descent, which can differ from pdfminer's (up to 1.79 pt seen on embedded TrueType) and flip a row decision | `words.test.js` (|Δtop| ≤ 1e-4), `fontdescent.test.js`, `e2e.test.js` + `golden.test.js` |
 | pdf.js update changes operator-list shapes or font fields | pinned version + sha256 in `vendor.sh`; `words.test.js` |
 | Porting slips (regex anchoring, `\b`, sort stability, tie-breaks, code-point slicing) | `golden.test.js` byte comparison; `text`/`gpc` unit tests |
 | Money rounding | integers only; `gpc.test.js`, totals check |
@@ -468,7 +504,8 @@ bank = new `bank-*.js` + entry in `BANKS` + golden files), the privacy statement
 
 ## Appendix A: validated word-extraction reference
 
-Ran against all 8 test PDFs (see §0). WP2 may restructure it; the arithmetic must stay.
+The spike, run against the first 8 test PDFs. WP2 restructured it (pywords.js); the arithmetic stays, except
+that the descent now comes from the file when it can (§2.3).
 
 ```js
 const mul = (m, n) => [m[0]*n[0]+m[1]*n[2], m[0]*n[1]+m[1]*n[3], m[2]*n[0]+m[3]*n[2], m[2]*n[1]+m[3]*n[3],

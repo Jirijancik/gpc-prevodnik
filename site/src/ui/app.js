@@ -5,7 +5,7 @@ import { uniqueNames, makeZip, zipName, downloadBytes } from "./download.js";
 // This body runs only when the imports loaded, so hiding the static "did not start" notice is its first action.
 document.getElementById("startup-notice").hidden = true;
 
-const APP_VERSION = "1.1.0";
+const APP_VERSION = "1.2.0";
 
 const BADGES = {
   ok: { text: "OK", cls: "badge-ok" },

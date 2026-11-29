@@ -8,8 +8,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { hasPdfs, hasWords, listPdfs, readPdf, readWords, NO_DATA } from "./helpers.js";
 
-const X_TOL = 0.01;
-const TOP_TOL = 0.15;
+const X_TOL = 1e-4; // measured max 3e-5 (Fio)
+const TOP_TOL = 1e-4; // measured max 5e-6 (Raiffeisenbank); pdf.js's own descent is off by up to 1.79
 const skip = !(hasPdfs && hasWords) && NO_DATA;
 
 const names = skip ? [] : listPdfs();
