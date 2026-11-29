@@ -52,8 +52,9 @@ Pod tabulkou je souhrn, například „Hotovo. Převedeno: 7, přeskočeno: 1, c
 - U výpisů České spořitelny a UniCredit Bank chybí ID pohybu, proto je číslo dokladu v souboru GPC složené z roku, čísla výpisu a pořadí pohybu na výpisu (2 + 3 + 4 číslice).
 - U výpisů České spořitelny a UniCredit Bank kontroluje převodník kromě součtů i počet pohybů, pokud ho výpis uvádí.
 - U výpisů České spořitelny se symbol delší než 4 číslice v řádku konstantního symbolu bere jako specifický symbol. Krátký specifický symbol u platby bez konstantního symbolu od konstantního rozlišit nejde a uloží se jako konstantní.
-- U výpisů České spořitelny se u plateb kartou a výběrů z bankomatu jako popis použije místo a název obchodníka z výpisu, datum valuty je datum transakce.
-- U výpisů UniCredit Bank se u plateb kartou a výběrů z bankomatu jako popis použije název obchodníka z výpisu, u výběrů z bankomatu s předponou „Bankomat“. Datum valuty je datum ze sloupce Valuta, a pokud je prázdný, datum ze sloupce Datum.
+- Výběr z bankomatu má u všech bank popis „Výběr z bankomatu“.
+- U výpisů České spořitelny se u plateb kartou jako popis použije místo a název obchodníka z výpisu, datum valuty je datum transakce.
+- U výpisů UniCredit Bank se u plateb kartou jako popis použije název obchodníka z výpisu. Datum valuty je datum ze sloupce Valuta, a pokud je prázdný, datum ze sloupce Datum.
 - U výpisů UniCredit Bank se variabilní, konstantní a specifický symbol čtou jen z řádku detailu pohybu, který začíná označením VS, KS nebo SS. Vzorové výpisy, podle kterých byl převodník napsán, žádné symboly neobsahovaly, proto symboly po prvním převodu zkontrolujte.
 
 ### Ochrana údajů

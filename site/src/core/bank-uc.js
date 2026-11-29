@@ -170,7 +170,7 @@ function ucTransaction(block, h, seq) {
     const m = UC_TERMINAL_RE.exec(place);
     if (m) place = m[1];
     desc = place || title;
-    if (place && title.toLowerCase().includes("bankomat")) desc = "Bankomat " + place;
+    if (title.toLowerCase().includes("bankomat")) desc = "Výběr z bankomatu";
   } else {
     // the counterparty of a debit is the payee, of a credit the payer
     const names = amount < 0 ? ["Příjemce:", "Plátce:"] : ["Plátce:", "Příjemce:"];

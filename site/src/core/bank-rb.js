@@ -181,7 +181,7 @@ function rbTransaction(words) {
     const parts = (after.length > 1 ? after[1] : "").split(";").map(pyStrip)
       .filter((p) => p && !CARD_AMOUNT_RE.test(p));
     desc = parts.length ? parts[0] : name;
-    if ((category + " " + typ).toLowerCase().includes("bankomat")) desc = "Bankomat " + desc;
+    if ((category + " " + typ).toLowerCase().includes("bankomat")) desc = "Výběr z bankomatu";
   } else if (category.startsWith("Poplatek")) {
     desc = "Poplatek " + typ;
   } else {

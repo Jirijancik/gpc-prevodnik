@@ -218,7 +218,7 @@ function csTransaction(block, h, seq) {
       .map((w) => w.text);
     if (place.length && COUNTRY_RE.test(place[0])) place = place.slice(1); // country code
     desc = place.join(" ") || kind;
-    if (kind.toLowerCase().includes("bankomat")) desc = "Bankomat " + desc;
+    if (kind.toLowerCase().includes("bankomat")) desc = "Výběr z bankomatu";
   } else {
     desc = name || popis || kind;
   }

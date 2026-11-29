@@ -257,7 +257,7 @@ def rb_transaction(words):
         parts = [p for p in parts if p and not re.fullmatch(r"\d+([.,]\d+)?\s*[A-Z]{3}", p)]
         desc = parts[0] if parts else name
         if "bankomat" in (category + " " + typ).lower():
-            desc = "Bankomat " + desc
+            desc = "Výběr z bankomatu"
     elif category.startswith("Poplatek"):
         desc = "Poplatek " + typ
     else:
@@ -545,7 +545,7 @@ def cs_transaction(block, h, seq):
             place = place[1:]  # kód země
         desc = " ".join(place) or kind
         if "bankomat" in kind.lower():
-            desc = "Bankomat " + desc
+            desc = "Výběr z bankomatu"
     else:
         desc = name or popis or kind
 
@@ -705,8 +705,8 @@ def uc_transaction(block, h, seq):
         if m:
             place = m.group(1)
         desc = place or title
-        if place and "bankomat" in title.lower():
-            desc = "Bankomat " + place
+        if "bankomat" in title.lower():
+            desc = "Výběr z bankomatu"
     else:
         # u výdaje je protistranou příjemce, u příjmu plátce
         names = ("Příjemce:", "Plátce:") if amount < 0 else ("Plátce:", "Příjemce:")

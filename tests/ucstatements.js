@@ -173,7 +173,7 @@ export const T = {
     "TUZEMSKÁ PLATBA ODCHOZÍ", "Číslo účtu: 000019-0000123457/0800", "Příjemce: TESTOVACI DODAVATEL",
     "Variabilní symbol: 20250099", "Konstantní symbol: 0558", "Specifický symbol: 77",
   ] },
-  // ATM withdrawal: "Bankomat " + the merchant part of the terminal line
+  // ATM withdrawal: fixed description "Výběr z bankomatu"
   atm: { date: "11.05.2025", amount: -200000, lines: [
     "Výběr z UCB bankomatu v ČR", "Výběr z bankomatu", "Datum transakce: : 10.05.2025", "4111-1XXX-XXXX-1111",
     "JAN TESTER", "CZK 2.000,00", "ATM00042, TEST ATM Nadrazi", "POKUSOV, CZE",
