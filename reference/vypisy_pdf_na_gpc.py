@@ -796,7 +796,12 @@ def kb_header(pdf):
         "date_from": to_date("{}.{}.{}".format(day, month, year)),
         "date_to": date_to,
         "columns": (vs["x1"],),  # pravý okraj sloupce symbolů
+        # soubor se zapíše tak, jak ho vydává sama banka (formát KM): účetní programy ho čtou ovladačem pro KB
+        "km": True,
     }
+    iban = re.search(r"IBAN:\s*([A-Z]{2}[0-9]{6})", text)
+    if iban:
+        h["iban"] = iban.group(1)  # kód země, kontrolní číslice a kód banky
     # název účtu: první řádek adresy vpravo (pod hlavičkou, nad zůstatky), řádek s "ID:" se přeskočí
     top = next((l["y"] for l in lines if "měna:" in l["text"]), 0)
     bottom = next((l["y"] for l in lines if l["text"].startswith("Počáteční zůstatek")), table["y"])
@@ -985,6 +990,17 @@ def counter_account(account):
     return "0" * 16, "0000"  # zahraniční IBAN se do GPC nevejde
 
 
+# Komerční banka (formát KM) zapisuje čísla účtů ve "vnitřním formátu": číslice N1 až N16 běžného
+# zápisu (předčíslí 6 + číslo 10) v pořadí N16 N14 N15 N12 N7 N8 N9 N10 N11 N13 N1 N2 N3 N4 N5 N6.
+KM_ORDER = (16, 14, 15, 12, 7, 8, 9, 10, 11, 13, 1, 2, 3, 4, 5, 6)
+
+
+def km_account(account16):
+    if len(account16) != 16:
+        raise ValueError("číslo účtu má víc než 16 číslic, do souboru GPC se nevejde")
+    return "".join(account16[i - 1] for i in KM_ORDER)
+
+
 def ddmmyy(d):
     return d.strftime("%d%m%y")
 
@@ -1002,26 +1018,35 @@ def digits(s, n):
 
 
 def gpc_header(h, debit, credit):
-    own = h["account"].split("/")[0]
-    line = ("074" + acc16(own) + fit(h["name"], 20)
+    own = acc16(h["account"].split("/")[0])
+    tail = " " * 14
+    if h.get("km"):
+        own = km_account(own)
+        if h.get("iban"):
+            tail = h["iban"] + "MB" + " " * 4  # začátek IBAN a označení kanálu jako ve výpisu z internetového bankovnictví
+    line = ("074" + own + fit(h["name"], 20)
             + ddmmyy(h["date_from"] - datetime.timedelta(days=1))
             + cents(h["opening"]).zfill(14) + ("-" if h["opening"] < 0 else "+")
             + cents(h["closing"]).zfill(14) + ("-" if h["closing"] < 0 else "+")
             + cents(debit).zfill(14) + "0"
             + cents(credit).zfill(14) + "0"
-            + digits(str(h["number"]), 3) + ddmmyy(h["date_to"]) + " " * 14)
+            + digits(str(h["number"]), 3) + ddmmyy(h["date_to"]) + tail)
     assert len(line) == 128
     return line
 
 
 def gpc_item(h, t):
-    own = h["account"].split("/")[0]
+    own = acc16(h["account"].split("/")[0])
     counter, bank = counter_account(t["account"])
-    line = ("075" + acc16(own) + counter + digits(t["code"], 13)
+    kind = CURRENCY_CODES.get(t["currency"], "0000")
+    if h.get("km"):
+        own, counter = km_account(own), km_account(counter)
+        kind = ("1" if t["currency"] == "CZK" else "2") + "001"  # KM: druh dat místo kódu měny
+    line = ("075" + own + counter + digits(t["code"], 13)
             + cents(t["amount"]).zfill(12) + ("1" if t["amount"] < 0 else "2")
             + digits(t["vs"], 10) + "00" + bank + digits(t["ks"], 4) + digits(t["ss"], 10)
             + ddmmyy(t["valuta"]) + fit(t["desc"], 20) + "0"
-            + CURRENCY_CODES.get(t["currency"], "0000") + ddmmyy(t["posted"]))
+            + kind + ddmmyy(t["posted"]))
     assert len(line) == 128
     return line
 

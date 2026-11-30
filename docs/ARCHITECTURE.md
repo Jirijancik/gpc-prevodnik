@@ -72,7 +72,9 @@ package.json  README.md  LICENSE  .gitignore
   credit: int, debit: int,             // >= 0
   number: int, dateFrom: Date3, dateTo: Date3,
   countDebit?: int, countCredit?: int,   // Česká spořitelna, UniCredit Bank and Komerční banka, when the statement prints its item count
-  columns?: number[] }   // UniCredit Bank: table head Příjmy.x0, Výdaje.x0, Výdaje.x1; Komerční banka: [VS.x1]
+  columns?: number[],    // UniCredit Bank: table head Příjmy.x0, Výdaje.x0, Výdaje.x1; Komerční banka: [VS.x1]
+  km?: true,             // Komerční banka: write the GPC in KB's own "KM" dialect (gpc.js)
+  iban?: string }        // Komerční banka, when page 1 has "IBAN:": its first 8 characters (country, check, bank code)
 // Txn
 { posted: Date3, valuta: Date3, amount: int /*signed*/, currency: string, fee: string,
   account: string /* "" | "123-456/0100" | IBAN */, vs: string, ks: string, ss: string,
@@ -128,6 +130,7 @@ export const CURRENCY_CODES;
 export function acc16(account); export function counterAccount(account); // -> [counter16, bank4]
 export function ddmmyy(d); export function fit(s, n); export function cents(x); export function digits(s, n);
 export function money(x);          // int haléře -> "1 234.56" / "-1 234.56"
+export const KM_ORDER; export function kmAccount(account16); // KB internal account format (h.km)
 export function gpcHeader(h, debit, credit); export function gpcItem(h, t);   // 128-char strings
 export function gpcFile(h, txns, debit, credit);  // -> Uint8Array (lines joined "\r\n" + final "\r\n", cp1250)
 
@@ -209,7 +212,22 @@ and the same `marks` substring test (all marks survive word joining on the known
 found in table → 0x80 + index; otherwise (including U+FFFD) → 0x3F. Iterate by code point.
 
 **gpc.js**: 1:1 port of `acc16`, `counter_account`, `ddmmyy`, `fit`, `cents`, `digits`, `gpc_header`,
-`gpc_item`. Every line must be exactly 128 code points, else throw `Error`. Unknown currency → `"0000"`.
+`gpc_item`, `KM_ORDER`/`km_account` (`kmAccount`). Every line must be exactly 128 code points, else throw
+`Error`. Unknown currency → `"0000"`.
+
+**KM dialect** (`h.km`, set by the Komerční banka reader only). The accounting program's Komerční banka import
+accepts only files written the way KB itself writes them ("KM" format), so KB statements are written in that
+dialect; the other four banks are unchanged byte for byte. Differences:
+- account numbers in KB's internal format: the 16 digits N1..N16 of the usual field (prefix 6 + number 10)
+  in the order `KM_ORDER` = N16 N14 N15 N12 N7 N8 N9 N10 N11 N13 N1 N2 N3 N4 N5 N6 (check values from KB's
+  format description: `5000052267180257` → `7258226710500005`, `0000001107340237` → `7234110730000000`).
+  074: the own account; 075: the own and the counter account (a zero counter account stays zero);
+- 074, last 14 characters: `h.iban + "MB" + 4 spaces` when the statement has an IBAN, else 14 spaces as usual;
+- 075, the 4 characters before the posting date: data kind `"1001"` (CZK) / `"2001"` (any other currency)
+  instead of the currency code.
+The duplicate key, totals, counts and all texts use the plain account and do not change. `kmAccount` picks
+16 code points by index (Python `account16[i - 1]`), so with `km` an own field longer than 16 (a prefix over
+6 or a number over 10 digits) is cut instead of failing the 128-character check, as in the Python.
 
 ## 2. Word extraction (pywords.js) and test harness
 
@@ -406,6 +424,7 @@ One page, Czech (`<html lang="cs">`), system font stack, light, sober; no framew
   - **Description**: the counterparty name, or the transaction type when there is no name or the name equals the account holder's name. Outside card payments, a type containing `bankomat` or `výběr hotovosti platební kartou` gives `Výběr z bankomatu`, and a type containing `výběr hotovosti` is the description itself (the counterparty line holds only the card type); both case-insensitive.
   - **Document number**: no numeric transaction ID, so as for Česká spořitelna (2-digit year, 3-digit statement number, 4-digit item order).
   - A transaction whose rows continue on the next page is an error.
+  - **Output in the KM dialect**: the header sets `km: true` and, when page 1 has `IBAN:` followed by a country code and 6 digits, `iban` = those first 8 characters; the GPC writer then writes the file as KB itself does (accounts in KB's internal format, IBAN start + `MB` in the header, data kind `1001`/`2001` instead of the currency code; see **KM dialect** in §1).
 - **Footer**: app version (`APP_VERSION` constant), link to the GitHub repository.
 - **Accessibility**: real `<button>`s, visible focus, `th scope`, AA contrast, layout usable at 360 px width.
 - **Privacy guard** in `index.html`:

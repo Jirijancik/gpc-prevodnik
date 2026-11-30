@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   acc16, counterAccount, ddmmyy, fit, cents, digits, money,
-  gpcHeader, gpcItem, gpcFile, CURRENCY_CODES,
+  gpcHeader, gpcItem, gpcFile, CURRENCY_CODES, KM_ORDER, kmAccount,
 } from "../site/src/core/gpc.js";
 import { encodeCp1250 } from "../site/src/core/cp1250.js";
 
@@ -226,4 +226,71 @@ test("gpcFile with no movements is the header line and a trailing CRLF", () => {
   const bytes = gpcFile(H2, [], 0, 100);
   assert.equal(bytes.length, 128 + 2);
   assert.equal(new TextDecoder("windows-1250").decode(bytes), H2_LINE + "\r\n");
+});
+
+// ---- Komerční banka "KM" dialect (h.km): accounts in KB's internal format, IBAN start in the header,
+// data kind instead of the currency code. Expected values written field by field, checked against the Python.
+// Internal format: digits N1..N16 of the 16-digit field in the order N16 N14 N15 N12 N7..N11 N13 N1..N6.
+const OWN_KM = "5341000002000019";        // OWN "0000190000012345" permuted
+const T1_COUNTER_KM = "6450000000000123"; // "0001230000000456" permuted
+
+test("kmAccount: the order and the check values of KB's format description", () => {
+  assert.deepEqual([...KM_ORDER], [16, 14, 15, 12, 7, 8, 9, 10, 11, 13, 1, 2, 3, 4, 5, 6]);
+  assert.equal(kmAccount("5000052267180257"), "7258226710500005");
+  assert.equal(kmAccount("0000001107340237"), "7234110730000000");
+});
+
+test("kmAccount: all zeros stay zeros; an account without prefix; prefix and number", () => {
+  assert.equal(kmAccount(z(16)), z(16));
+  assert.equal(kmAccount(acc16("1234567890")), "0896123457000000");
+  assert.equal(kmAccount(OWN), OWN_KM);
+  assert.equal(kmAccount(acc16("123-456")), T1_COUNTER_KM);
+});
+
+const HKM = { ...H, km: true, iban: "CZ650800" };
+const HKM_FIELDS = [
+  "074", OWN_KM, "Testovací firma s.r.", "311225",
+  z(8) + "150000", "-",
+  z(8) + "348406", "-",
+  z(8) + "223456", "0",
+  z(9) + "25050", "0",
+  "007", "310126",
+];
+
+test("gpcHeader KM: permuted own account; IBAN start + \"MB\" + 4 spaces at the end", () => {
+  assert.equal(gpcHeader(HKM, DEBIT, CREDIT), lineOf([...HKM_FIELDS, "CZ650800MB    "]));
+});
+
+test("gpcHeader KM without an IBAN: 14 spaces at the end", () => {
+  const { iban, ...noIban } = HKM;
+  assert.equal(iban, "CZ650800");
+  assert.equal(gpcHeader(noIban, DEBIT, CREDIT), lineOf([...HKM_FIELDS, " ".repeat(14)]));
+  assert.equal(gpcHeader({ ...HKM, iban: "" }, DEBIT, CREDIT), lineOf([...HKM_FIELDS, " ".repeat(14)]));
+});
+
+test("gpcHeader without km is byte for byte the plain header, whatever iban says", () => {
+  assert.equal(gpcHeader(H, DEBIT, CREDIT), H_LINE);
+  assert.equal(gpcHeader({ ...H, km: false, iban: "CZ650800" }, DEBIT, CREDIT), H_LINE);
+  assert.equal(gpcHeader({ ...H, iban: "CZ650800" }, DEBIT, CREDIT), H_LINE);
+  assert.equal(gpcItem({ ...H, iban: "CZ650800" }, T1), T1_LINE);
+});
+
+test("gpcItem KM in CZK: own and counter account permuted, data kind 1001", () => {
+  assert.equal(gpcItem(HKM, T1), lineOf([...T1_FIELDS.slice(0, 1), OWN_KM, T1_COUNTER_KM, ...T1_FIELDS.slice(3, 14),
+    "1001", "050126"]));
+});
+
+test("gpcItem KM in another currency: data kind 2001; a zero counter account stays zero", () => {
+  assert.equal(gpcItem(HKM, { ...T1, currency: "EUR" }), lineOf([...T1_FIELDS.slice(0, 1), OWN_KM, T1_COUNTER_KM,
+    ...T1_FIELDS.slice(3, 14), "2001", "050126"]));
+  // foreign IBAN: counter account and bank code are zeros, also in KM; an unknown currency is "another currency"
+  assert.equal(gpcItem(HKM, { ...T1, currency: "XYZ", account: "DE00123456780000000001" }), lineOf([
+    "075", OWN_KM, z(16), ...T1_FIELDS.slice(3, 8), "0000", ...T1_FIELDS.slice(9, 14), "2001", "050126"]));
+});
+
+test("gpcHeader KM: an own field longer than 16 digits is refused, not cut by the permutation", () => {
+  // acc16("1234567-1") = "1234567" + "000000001" (17 digits); without km the line is too long and throws
+  assert.throws(() => gpcHeader({ ...H, account: "1234567-1/2010" }, DEBIT, CREDIT), Error);
+  assert.throws(() => gpcHeader({ ...HKM, account: "1234567-1/2010" }, DEBIT, CREDIT),
+    { message: "číslo účtu má víc než 16 číslic, do souboru GPC se nevejde" });
 });

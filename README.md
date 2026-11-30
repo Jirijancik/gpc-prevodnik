@@ -57,6 +57,7 @@ Pod tabulkou je souhrn, například „Hotovo. Převedeno: 7, přeskočeno: 1, c
 - U výpisů České spořitelny se u plateb kartou jako popis použije místo a název obchodníka z výpisu, datum valuty je datum transakce.
 - U výpisů UniCredit Bank se u plateb kartou jako popis použije název obchodníka z výpisu. Datum valuty je datum ze sloupce Valuta, a pokud je prázdný, datum ze sloupce Datum.
 - U výpisů UniCredit Bank se variabilní, konstantní a specifický symbol čtou jen z řádku detailu pohybu, který začíná označením VS, KS nebo SS. Vzorové výpisy, podle kterých byl převodník napsán, žádné symboly neobsahovaly, proto symboly po prvním převodu zkontrolujte.
+- Soubory .gpc z výpisů Komerční banky jsou zapsané stejně jako výpisy, které vydává sama banka (formát KM, čísla účtů ve vnitřním formátu), aby je účetní program načetl ovladačem pro Komerční banku.
 - U výpisů Komerční banky je popis pohybu název protistrany, u plateb kartou název obchodníka. Pokud název protistrany chybí nebo jde o pohyb mezi vlastními účty, popisem je druh pohybu. Datum valuty je údaj Datum transakce z výpisu, pokud je vytištěný, jinak datum zaúčtování.
 
 ### Ochrana údajů

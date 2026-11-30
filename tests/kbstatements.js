@@ -45,7 +45,7 @@ export function fmt(h) {
   return `${h < 0 ? "-" : ""}${int},${String(a % 100).padStart(2, "0")}`;
 }
 
-function topLines(out, { number, account, currency, period, pageNo, pageCount, to }) {
+function topLines(out, { number, account, currency, period, pageNo, pageCount, to, iban }) {
   at(437.3, 14.75, "Datum výpisu:", out);
   right(567.7, 14.75, to, out);
   at(250.4, 23.23, "VÝPIS PERIODICKÝ", out);
@@ -57,8 +57,10 @@ function topLines(out, { number, account, currency, period, pageNo, pageCount, t
   at(231.0, 42.35, account, out);
   at(437.3, 42.35, "Zaslání:", out);
   right(567.7, 42.35, "elektronicky", out);
-  at(194.2, 51.55, "IBAN:", out);
-  at(231.0, 51.55, "CZ0001000000000000000000", out);
+  if (iban) {
+    at(194.2, 51.55, "IBAN:", out);
+    at(231.0, 51.55, iban, out);
+  }
   at(437.3, 51.55, "Frekvence:", out);
   right(567.7, 51.55, "měsíční", out);
   at(437.3, 60.75, "Za období:", out);
@@ -114,10 +116,11 @@ function recap(y, out, counts, turnover) {
 // { counts, turnover } of another recap on a page of its own after it (the first one counts).
 // pageEnd: false leaves out "Pokračování na další straně", so that the footer ends the table.
 // after: rows [[dy, x0, text]] below the KONEČNÝ ZŮSTATEK row; belowEnd: the same below each "Pokračování na
-// další straně"; page1: [[top, x0, text]] more lines on page 1; mark: false leaves out the bank's BIC.
+// další straně"; page1: [[top, x0, text]] more lines on page 1; mark: false leaves out the bank's BIC;
+// iban: the value of the "IBAN:" line, null for no such line.
 export function kbStatement({
   blocks, breakBefore = [], number = 7, period = "01.05. - 31.05.2025", account = "123-4567890/0100",
-  currency = "CZK", idLine = true,
+  currency = "CZK", idLine = true, iban = "CZ0001000000000000000000",
   address = ["Zkušební dílna s.r.o.", "Testovací 12", "123 45 Pokusov"],
   opening = 1000000, credit, debit, closing, counts = "auto", turnover = "auto", recapAt = "last",
   pageEnd = true, after = [], belowEnd = [], mark = true, page1 = [], secondRecap = null,
@@ -134,7 +137,7 @@ export function kbStatement({
   const to = period.split(" - ")[1];
   const pageCount = 1 + breakBefore.length + blocks.filter((b) => b.breakBeforeRow != null).length
     + (recapAt === "page" ? 1 : 0);
-  const info = { number, account, currency, period, to, pageCount };
+  const info = { number, account, currency, period, to, pageCount, iban };
   const pages = [];
   let out = [];
   let pageNo = 1;
@@ -340,6 +343,8 @@ export const CASES = {
     kbStatement({ blocks: [T.small], period: "20.12. - 19.01.2030", opening: -123456789, number: 1 }),
   "KB: name without an ID: line, account without a prefix, EUR":
     kbStatement({ blocks: [T.incoming], idLine: false, account: "2000000001/0100", currency: "EUR" }),
+  "KB: no IBAN line: the GPC header ends with spaces":
+    kbStatement({ blocks: [T.incoming, T.card], iban: null, account: "19-2000000009/0100" }),
   "KB: no address block: no name, the holder's own name is the counterparty":
     kbStatement({ blocks: [T.own], address: [] }),
   "KB: holder's name in full case folding (ß = SS) equals the counterparty name":

@@ -28,6 +28,7 @@ const CURRENCY_RE = pyRe(String.raw`měna:\s*([A-Z]{3})`);
 const OPENING_RE = pyRe(String.raw`Počáteční zůstatek\s+` + KB_NUM);
 const CLOSING_RE = pyRe(String.raw`Konečný zůstatek\s+` + KB_NUM);
 const NUMBER_RE = pyRe(String.raw`Číslo výpisu:\s*([0-9]+)`);
+const IBAN_RE = pyRe(String.raw`IBAN:\s*([A-Z]{2}[0-9]{6})`);
 
 const cmpNum = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -75,7 +76,12 @@ function kbHeader(pages) {
   const h = {
     account, currency, name: "", opening, closing, number, dateFrom, dateTo,
     columns: [vs.x1], // right edge of the symbol column
+    // the file is written the way the bank itself writes it (KM format): accounting programs read it with
+    // their Komerční banka driver
+    km: true,
   };
+  const iban = IBAN_RE.exec(text);
+  if (iban) h.iban = iban[1]; // country code, check digits and bank code
   // account name: first address line on the right (below the head, above the balances); the "ID:" line is skipped
   const top = lines.find((l) => l.text.includes("měna:"))?.y ?? 0;
   const bottom = lines.find((l) => l.text.startsWith("Počáteční zůstatek"))?.y ?? table.y;

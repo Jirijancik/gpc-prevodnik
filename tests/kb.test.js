@@ -26,7 +26,7 @@ const EXPECTED = {
     header: {
       account: "123-4567890/0100", currency: "CZK", name: "Zkušební dílna s.r.o.", opening: 1000000,
       closing: -121901129, credit: 2337700, debit: 125238829, number: 7, dateFrom: d3(2025, 5, 1),
-      dateTo: d3(2025, 5, 31), countDebit: 8, countCredit: 4, columns: [461.6],
+      dateTo: d3(2025, 5, 31), countDebit: 8, countCredit: 4, columns: [461.6], km: true, iban: "CZ000100",
     },
     // [posted, valuta, amount, account, vs, ks, ss, code, desc]
     txns: [
@@ -44,19 +44,19 @@ const EXPECTED = {
       ["2025-5-16", "2025-5-16", 10000, "1234567890/0300", "", "", "5", "250070012", "FIRMA 2025 456"],
     ],
     gpc: [
-      "0740001230004567890Zkušební dílna s.r.o30042500000001000000+00000121901129-000001252388290000000023377000007310525              ",
-      "0750001230004567890000019200000000200002500700010000012500002000202501700030003080000000042040525Jana Testová        00203050525",
-      "0750001230004567890000000200000000300002500700020001234567891002025009900080000000000000077060525TESTOVACI DODAVATEL 00203060525",
-      "0750001230004567890000000987654321000002500700030000000500001000000000000010005580000000000070525TRVALÝ PŘÍKAZ - MĚSÍ00203070525",
-      "0750001230004567890000000111111111100002500700040000003000002000000000000201000000000000009080525KLUB PŘÁTEL ZKUŠEBNÍ00203080525",
-      "0750001230004567890000000000000000000002500700050000000019901000000012300000000000000000000090525CENA ZA TESTOVACÍ SL00203090525",
-      "0750001230004567890000000000000000000002500700060000000045001000000000000000000000000000000100525TESTOVACI POJISTOVNA00203100525",
-      "0750001230004567890000000000000000000002500700070000007777002000000000000000000000000000000110525TEST GMBH           00203110525",
-      "0750001230004567890000000000000000000002500700080000000245501000123456700000011110424242424100525PEKARNA U NADRAZI   00203120525",
-      "0750001230004567890000000000000000000002500700090000002000001000123456800000000000000000000130525Výběr z bankomatu   00203130525",
-      "0750001230004567890000000000000000000002500700100000000010001000000000000000000000000000000140525TRANSAKCE PLATEBNÍ K00203140525",
-      "0750001230004567890000019123456789000002500700110000015000001000000000100010001230000000000150525SPRAVOVÁNÍ ÚVĚRU    00203150525",
-      "0750001230004567890000000123456789000002500700120000000100002000000000000030000000000000005160525FIRMA 2025 456      00203160525",
+      "0740896000457000123Zkušební dílna s.r.o30042500000001000000+00000121901129-000001252388290000000023377000007310525CZ000100MB    ",
+      "0750896000457000123200020000000001900002500700010000012500002000202501700030003080000000042040525Jana Testová        01001050525",
+      "0750896000457000123300020000000000000002500700020001234567891002025009900080000000000000077060525TESTOVACI DODAVATEL 01001060525",
+      "0750896000457000123021498765300000000002500700030000000500001000000000000010005580000000000070525TRVALÝ PŘÍKAZ - MĚSÍ01001070525",
+      "0750896000457000123111111111100000000002500700040000003000002000000000000201000000000000009080525KLUB PŘÁTEL ZKUŠEBNÍ01001080525",
+      "0750896000457000123000000000000000000002500700050000000019901000000012300000000000000000000090525CENA ZA TESTOVACÍ SL01001090525",
+      "0750896000457000123000000000000000000002500700060000000045001000000000000000000000000000000100525TESTOVACI POJISTOVNA01001100525",
+      "0750896000457000123000000000000000000002500700070000007777002000000000000000000000000000000110525TEST GMBH           01001110525",
+      "0750896000457000123000000000000000000002500700080000000245501000123456700000011110424242424100525PEKARNA U NADRAZI   01001120525",
+      "0750896000457000123000000000000000000002500700090000002000001000123456800000000000000000000130525Výběr z bankomatu   01001130525",
+      "0750896000457000123000000000000000000002500700100000000010001000000000000000000000000000000140525TRANSAKCE PLATEBNÍ K01001140525",
+      "0750896000457000123089612345700001900002500700110000015000001000000000100010001230000000000150525SPRAVOVÁNÍ ÚVĚRU    01001150525",
+      "0750896000457000123089612345700000000002500700120000000100002000000000000030000000000000005160525FIRMA 2025 456      01001160525",
       "",
     ],
   },
@@ -68,7 +68,7 @@ const EXPECTED = {
     header: {
       account: "123-4567890/0100", currency: "CZK", name: "Zkušební dílna s.r.o.", opening: 1000000,
       closing: 2249995, credit: 1250000, debit: 5, number: 7, dateFrom: d3(2025, 5, 1), dateTo: d3(2025, 5, 31),
-      countDebit: 1, countCredit: 1, columns: [461.6],
+      countDebit: 1, countCredit: 1, columns: [461.6], km: true, iban: "CZ000100",
     },
     // [posted, valuta, amount, account, vs, ks, ss, code, desc]
     txns: [
@@ -84,15 +84,15 @@ const EXPECTED = {
     header: {
       account: "123-4567890/0100", currency: "CZK", name: "Zkušební dílna s.r.o.", opening: -123456789,
       closing: -123456794, credit: 0, debit: 5, number: 1, dateFrom: d3(2029, 12, 20), dateTo: d3(2030, 1, 19),
-      countDebit: 1, countCredit: 0, columns: [461.6],
+      countDebit: 1, countCredit: 0, columns: [461.6], km: true, iban: "CZ000100",
     },
     // [posted, valuta, amount, account, vs, ks, ss, code, desc]
     txns: [
       ["2025-5-17", "2025-5-17", -5, "", "", "", "", "300010001", "POPLATEK"],
     ],
     gpc: [
-      "0740001230004567890Zkušební dílna s.r.o19122900000123456789-00000123456794-000000000000050000000000000000001190130              ",
-      "0750001230004567890000000000000000000003000100010000000000051000000000000000000000000000000170525POPLATEK            00203170525",
+      "0740896000457000123Zkušební dílna s.r.o19122900000123456789-00000123456794-000000000000050000000000000000001190130CZ000100MB    ",
+      "0750896000457000123000000000000000000003000100010000000000051000000000000000000000000000000170525POPLATEK            01001170525",
       "",
     ],
   },
@@ -104,11 +104,38 @@ const EXPECTED = {
     header: {
       account: "2000000001/0100", currency: "EUR", name: "Zkušební dílna s.r.o.", opening: 1000000,
       closing: 2250000, credit: 1250000, debit: 0, number: 7, dateFrom: d3(2025, 5, 1), dateTo: d3(2025, 5, 31),
-      countDebit: 0, countCredit: 1, columns: [461.6],
+      countDebit: 0, countCredit: 1, columns: [461.6], km: true, iban: "CZ000100",
     },
     // [posted, valuta, amount, account, vs, ks, ss, code, desc]
     txns: [
       ["2025-5-5", "2025-5-4", 1250000, "19-2000000002/0300", "2025017", "0308", "42", "250070001", "Jana Testová"],
+    ],
+    gpc: [
+      "0741000200000000000Zkušební dílna s.r.o30042500000001000000+00000002250000+000000000000000000000012500000007310525CZ000100MB    ",
+      "0751000200000000000200020000000001900002500700010000012500002000202501700030003080000000042040525Jana Testová        02001050525",
+      "",
+    ],
+  },
+  "KB: no IBAN line: the GPC header ends with spaces": {
+    status: "ok",
+    message: "vypis.pdf → vypis.gpc  (Komerční banka, 2 pohybů, CZK, výpis č. 7, 01.05.2025–31.05.2025, "
+      + "zůstatek 10 000.00 → 22 254.50)",
+    bank: "Komerční banka",
+    header: {
+      account: "19-2000000009/0100", currency: "CZK", name: "Zkušební dílna s.r.o.", opening: 1000000,
+      closing: 2225450, credit: 1250000, debit: 24550, number: 7, dateFrom: d3(2025, 5, 1), dateTo: d3(2025, 5, 31),
+      countDebit: 1, countCredit: 1, columns: [461.6], km: true,
+    },
+    // [posted, valuta, amount, account, vs, ks, ss, code, desc]
+    txns: [
+      ["2025-5-5", "2025-5-4", 1250000, "19-2000000002/0300", "2025017", "0308", "42", "250070001", "Jana Testová"],
+      ["2025-5-12", "2025-5-10", -24550, "", "1234567", "1111", "424242424", "250070002", "PEKARNA U NADRAZI"],
+    ],
+    gpc: [
+      "0749000200000000019Zkušební dílna s.r.o30042500000001000000+00000002225450+000000000245500000000012500000007310525              ",
+      "0759000200000000019200020000000001900002500700010000012500002000202501700030003080000000042040525Jana Testová        01001050525",
+      "0759000200000000019000000000000000000002500700020000000245501000123456700000011110424242424100525PEKARNA U NADRAZI   01001120525",
+      "",
     ],
   },
   "KB: no address block: no name, the holder's own name is the counterparty": {
@@ -119,7 +146,7 @@ const EXPECTED = {
     header: {
       account: "123-4567890/0100", currency: "CZK", name: "", opening: 1000000, closing: -500000, credit: 0,
       debit: 1500000, number: 7, dateFrom: d3(2025, 5, 1), dateTo: d3(2025, 5, 31), countDebit: 1, countCredit: 0,
-      columns: [461.6],
+      columns: [461.6], km: true, iban: "CZ000100",
     },
     // [posted, valuta, amount, account, vs, ks, ss, code, desc]
     txns: [
@@ -134,7 +161,7 @@ const EXPECTED = {
     header: {
       account: "123-4567890/0100", currency: "CZK", name: "Grüße Test s.r.o.", opening: 1000000, closing: -500000,
       credit: 0, debit: 1500000, number: 7, dateFrom: d3(2025, 5, 1), dateTo: d3(2025, 5, 31), countDebit: 1,
-      countCredit: 0, columns: [461.6],
+      countCredit: 0, columns: [461.6], km: true, iban: "CZ000100",
     },
     // [posted, valuta, amount, account, vs, ks, ss, code, desc]
     txns: [
@@ -149,7 +176,7 @@ const EXPECTED = {
     header: {
       account: "123-4567890/0100", currency: "CZK", name: "Zkušební dílna s.r.o.", opening: 1000000,
       closing: -122456789, credit: 0, debit: 123456789, number: 7, dateFrom: d3(2025, 5, 1),
-      dateTo: d3(2025, 5, 31), countDebit: 1, countCredit: 0, columns: [461.6],
+      dateTo: d3(2025, 5, 31), countDebit: 1, countCredit: 0, columns: [461.6], km: true, iban: "CZ000100",
     },
     // [posted, valuta, amount, account, vs, ks, ss, code, desc]
     txns: [
@@ -164,7 +191,7 @@ const EXPECTED = {
     header: {
       account: "123-4567890/0100", currency: "CZK", name: "Zkušební dílna s.r.o.", opening: 1000000,
       closing: 2250000, credit: 1250000, debit: 0, number: 7, dateFrom: d3(2025, 5, 1), dateTo: d3(2025, 5, 31),
-      countDebit: 0, countCredit: 1, columns: [461.6],
+      countDebit: 0, countCredit: 1, columns: [461.6], km: true, iban: "CZ000100",
     },
     // [posted, valuta, amount, account, vs, ks, ss, code, desc]
     txns: [
@@ -179,7 +206,7 @@ const EXPECTED = {
     header: {
       account: "123-4567890/0100", currency: "CZK", name: "Zkušební dílna s.r.o.", opening: 1000000,
       closing: -121206789, credit: 1250000, debit: 123456789, number: 7, dateFrom: d3(2025, 5, 1),
-      dateTo: d3(2025, 5, 31), columns: [461.6],
+      dateTo: d3(2025, 5, 31), columns: [461.6], km: true, iban: "CZ000100",
     },
     // [posted, valuta, amount, account, vs, ks, ss, code, desc]
     txns: [
@@ -195,7 +222,7 @@ const EXPECTED = {
     header: {
       account: "123-4567890/0100", currency: "CZK", name: "Zkušební dílna s.r.o.", opening: 1000000,
       closing: -121206789, credit: 1250000, debit: 123456789, number: 7, dateFrom: d3(2025, 5, 1),
-      dateTo: d3(2025, 5, 31), columns: [461.6],
+      dateTo: d3(2025, 5, 31), columns: [461.6], km: true, iban: "CZ000100",
     },
     // [posted, valuta, amount, account, vs, ks, ss, code, desc]
     txns: [
@@ -211,13 +238,13 @@ const EXPECTED = {
     header: {
       account: "123-4567890/0100", currency: "CZK", name: "Zkušební dílna s.r.o.", opening: 1000000,
       closing: 1000000, credit: 0, debit: 0, number: 7, dateFrom: d3(2025, 5, 1), dateTo: d3(2025, 5, 31),
-      countDebit: 0, countCredit: 0, columns: [461.6],
+      countDebit: 0, countCredit: 0, columns: [461.6], km: true, iban: "CZ000100",
     },
     // [posted, valuta, amount, account, vs, ks, ss, code, desc]
     txns: [
     ],
     gpc: [
-      "0740001230004567890Zkušební dílna s.r.o30042500000001000000+00000001000000+000000000000000000000000000000007310525              ",
+      "0740896000457000123Zkušební dílna s.r.o30042500000001000000+00000001000000+000000000000000000000000000000007310525CZ000100MB    ",
       "",
     ],
   },
@@ -228,7 +255,7 @@ const EXPECTED = {
     header: {
       account: "123-4567890/0100", currency: "CZK", name: "Zkušební dílna s.r.o.", opening: 1000000,
       closing: -121206789, credit: 1250000, debit: 123456789, number: 7, dateFrom: d3(2025, 5, 1),
-      dateTo: d3(2025, 5, 31), countDebit: 1, countCredit: 2, columns: [461.6],
+      dateTo: d3(2025, 5, 31), countDebit: 1, countCredit: 2, columns: [461.6], km: true, iban: "CZ000100",
     },
     // [posted, valuta, amount, account, vs, ks, ss, code, desc]
     txns: [
@@ -243,7 +270,7 @@ const EXPECTED = {
     header: {
       account: "123-4567890/0100", currency: "CZK", name: "Zkušební dílna s.r.o.", opening: 1000000,
       closing: 2250001, credit: 1250001, debit: 0, number: 7, dateFrom: d3(2025, 5, 1), dateTo: d3(2025, 5, 31),
-      countDebit: 0, countCredit: 1, columns: [461.6],
+      countDebit: 0, countCredit: 1, columns: [461.6], km: true, iban: "CZ000100",
     },
     // [posted, valuta, amount, account, vs, ks, ss, code, desc]
     txns: [
@@ -258,7 +285,7 @@ const EXPECTED = {
     header: {
       account: "123-4567890/0100", currency: "CZK", name: "Zkušební dílna s.r.o.", opening: 1000000,
       closing: 999990, credit: 0, debit: 10, number: 1234, dateFrom: d3(2024, 12, 1), dateTo: d3(2024, 12, 31),
-      countDebit: 2, countCredit: 0, columns: [461.6],
+      countDebit: 2, countCredit: 0, columns: [461.6], km: true, iban: "CZ000100",
     },
     // [posted, valuta, amount, account, vs, ks, ss, code, desc]
     txns: [
@@ -274,7 +301,7 @@ const EXPECTED = {
     header: {
       account: "123-4567890/0100", currency: "CZK", name: "Zkušební dílna s.r.o.", opening: 1000000,
       closing: -121206789, credit: 1250000, debit: 123456789, number: 7, dateFrom: d3(2025, 5, 1),
-      dateTo: d3(2025, 5, 31), countDebit: 1, countCredit: 1, columns: [461.6],
+      dateTo: d3(2025, 5, 31), countDebit: 1, countCredit: 1, columns: [461.6], km: true, iban: "CZ000100",
     },
     // [posted, valuta, amount, account, vs, ks, ss, code, desc]
     txns: [
@@ -290,7 +317,7 @@ const EXPECTED = {
     header: {
       account: "123-4567890/0100", currency: "CZK", name: "Zkušební dílna s.r.o.", opening: 1000000,
       closing: 999995, credit: 0, debit: 5, number: 7, dateFrom: d3(2025, 5, 1), dateTo: d3(2025, 5, 31),
-      countDebit: 1, countCredit: 0, columns: [461.6],
+      countDebit: 1, countCredit: 0, columns: [461.6], km: true, iban: "CZ000100",
     },
     // [posted, valuta, amount, account, vs, ks, ss, code, desc]
     txns: [
@@ -305,7 +332,7 @@ const EXPECTED = {
     header: {
       account: "123-4567890/0100", currency: "CZK", name: "Zkušební dílna s.r.o.", opening: 1000000,
       closing: -121206789, credit: 1250000, debit: 123456789, number: 7, dateFrom: d3(2025, 5, 1),
-      dateTo: d3(2025, 5, 31), countDebit: 1, countCredit: 1, columns: [461.6],
+      dateTo: d3(2025, 5, 31), countDebit: 1, countCredit: 1, columns: [461.6], km: true, iban: "CZ000100",
     },
     // [posted, valuta, amount, account, vs, ks, ss, code, desc]
     txns: [
@@ -321,7 +348,7 @@ const EXPECTED = {
     header: {
       account: "123-4567890/0100", currency: "CZK", name: "Zkušební dílna s.r.o.", opening: 1000000,
       closing: 999995, credit: 0, debit: 5, number: 7, dateFrom: d3(2031, 3, 5), dateTo: d3(2031, 3, 5),
-      countDebit: 1, countCredit: 0, columns: [461.6],
+      countDebit: 1, countCredit: 0, columns: [461.6], km: true, iban: "CZ000100",
     },
     // [posted, valuta, amount, account, vs, ks, ss, code, desc]
     txns: [
@@ -336,7 +363,7 @@ const EXPECTED = {
     header: {
       account: "123-4567890/0100", currency: "CZK", name: "Zkušební dílna s.r.o.", opening: 1000000,
       closing: 999995, credit: 0, debit: 5, number: 7, dateFrom: d3(2027, 1, 1), dateTo: d3(2027, 1, 1),
-      countDebit: 1, countCredit: 0, columns: [461.6],
+      countDebit: 1, countCredit: 0, columns: [461.6], km: true, iban: "CZ000100",
     },
     // [posted, valuta, amount, account, vs, ks, ss, code, desc]
     txns: [
@@ -351,7 +378,7 @@ const EXPECTED = {
     header: {
       account: "123-4567890/0100", currency: "CZK", name: "Zkušební dílna s.r.o.", opening: 1000000,
       closing: -121206789, credit: 1250000, debit: 123456789, number: 7, dateFrom: d3(2025, 5, 1),
-      dateTo: d3(2025, 5, 31), countDebit: 1, countCredit: 1, columns: [461.6],
+      dateTo: d3(2025, 5, 31), countDebit: 1, countCredit: 1, columns: [461.6], km: true, iban: "CZ000100",
     },
     // [posted, valuta, amount, account, vs, ks, ss, code, desc]
     txns: [
@@ -367,7 +394,7 @@ const EXPECTED = {
     header: {
       account: "123-4567890/0100", currency: "CZK", name: "Zkušební dílna s.r.o.", opening: 1000000,
       closing: -121206789, credit: 1250000, debit: 123456789, number: 7, dateFrom: d3(2025, 5, 1),
-      dateTo: d3(2025, 5, 31), countDebit: 1, countCredit: 1, columns: [461.6],
+      dateTo: d3(2025, 5, 31), countDebit: 1, countCredit: 1, columns: [461.6], km: true, iban: "CZ000100",
     },
     // [posted, valuta, amount, account, vs, ks, ss, code, desc]
     txns: [
@@ -383,7 +410,7 @@ const EXPECTED = {
     header: {
       account: "123-4567890/0100", currency: "CZK", name: "Zkušební dílna s.r.o.", opening: 1000000,
       closing: 992300, credit: 0, debit: 7700, number: 7, dateFrom: d3(2025, 5, 1), dateTo: d3(2025, 5, 31),
-      countDebit: 2, countCredit: 0, columns: [461.6],
+      countDebit: 2, countCredit: 0, columns: [461.6], km: true, iban: "CZ000100",
     },
     // [posted, valuta, amount, account, vs, ks, ss, code, desc]
     txns: [
@@ -399,7 +426,7 @@ const EXPECTED = {
     header: {
       account: "123-4567890/0100", currency: "CZK", name: "Zkušební dílna s.r.o.", opening: 1000000,
       closing: 1009900, credit: 9900, debit: 0, number: 7, dateFrom: d3(2025, 5, 1), dateTo: d3(2025, 5, 31),
-      countDebit: 0, countCredit: 1, columns: [461.6],
+      countDebit: 0, countCredit: 1, columns: [461.6], km: true, iban: "CZ000100",
     },
     // [posted, valuta, amount, account, vs, ks, ss, code, desc]
     txns: [
@@ -414,7 +441,7 @@ const EXPECTED = {
     header: {
       account: "123-4567890/0100", currency: "CZK", name: "Zkušební dílna s.r.o.", opening: 1000000,
       closing: 999900, credit: 0, debit: 100, number: 7, dateFrom: d3(2025, 5, 1), dateTo: d3(2025, 5, 31),
-      countDebit: 1, countCredit: 0, columns: [461.6],
+      countDebit: 1, countCredit: 0, columns: [461.6], km: true, iban: "CZ000100",
     },
     // [posted, valuta, amount, account, vs, ks, ss, code, desc]
     txns: [
@@ -429,7 +456,7 @@ const EXPECTED = {
     header: {
       account: "123-4567890/0100", currency: "CZK", name: "Zkušební dílna s.r.o.", opening: 1000000,
       closing: 999500, credit: 0, debit: 500, number: 7, dateFrom: d3(2025, 5, 1), dateTo: d3(2025, 5, 31),
-      countDebit: 5, countCredit: 0, columns: [461.6],
+      countDebit: 5, countCredit: 0, columns: [461.6], km: true, iban: "CZ000100",
     },
     // [posted, valuta, amount, account, vs, ks, ss, code, desc]
     txns: [
@@ -448,7 +475,7 @@ const EXPECTED = {
     header: {
       account: "123-4567890/0100", currency: "CZK", name: "Zkušební dílna s.r.o.", opening: 1000000,
       closing: 850000, credit: 0, debit: 150000, number: 7, dateFrom: d3(2025, 5, 1), dateTo: d3(2025, 5, 31),
-      countDebit: 2, countCredit: 0, columns: [461.6],
+      countDebit: 2, countCredit: 0, columns: [461.6], km: true, iban: "CZ000100",
     },
     // [posted, valuta, amount, account, vs, ks, ss, code, desc]
     txns: [
@@ -564,7 +591,7 @@ const EXPECTED = {
     header: {
       account: "123-4567890/0100", currency: "CZK", name: "Zkušební dílna s.r.o.", opening: 1000000,
       closing: 1777695, credit: 777700, debit: 5, number: 7, dateFrom: d3(2025, 5, 1), dateTo: d3(2025, 5, 31),
-      countDebit: 1, countCredit: 1, columns: [461.6],
+      countDebit: 1, countCredit: 1, columns: [461.6], km: true, iban: "CZ000100",
     },
     // [posted, valuta, amount, account, vs, ks, ss, code, desc]
     txns: [
@@ -702,6 +729,17 @@ test("KB: header: account, currency, number, period with and without the start y
   assert.deepEqual([ny.dateFrom, ny.dateTo, ny.opening], [d3(2029, 12, 20), d3(2030, 1, 19), -123456789]);
   const eur = parsed("KB: name without an ID: line, account without a prefix, EUR").header;
   assert.deepEqual([eur.account, eur.currency, eur.name], ["2000000001/0100", "EUR", "Zkušební dílna s.r.o."]);
+});
+
+test("KB: the header asks for the KM dialect and carries the IBAN start when the statement has an IBAN: line", () => {
+  const full = parsed(FULL).header;
+  assert.deepEqual([full.km, full.iban], [true, "CZ000100"]);
+  const noIban = parsed("KB: no IBAN line: the GPC header ends with spaces").header;
+  assert.equal(noIban.km, true);
+  assert.equal("iban" in noIban, false);
+  const lines = gpcLines(convertPages("x.pdf", CASES["KB: no IBAN line: the GPC header ends with spaces"], new Map()));
+  assert.ok(lines[0].endsWith(" ".repeat(14)));
+  assert.ok(gpcLines(convertPages("x.pdf", CASES[FULL], new Map()))[0].endsWith("CZ000100MB    "));
 });
 
 test("KB: the account name is the first address line below the ID: line; no address -> empty", () => {

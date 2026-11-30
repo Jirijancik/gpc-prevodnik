@@ -58,6 +58,17 @@ export function counterAccount(account) {
   return [ZERO_ACCOUNT, ZERO_BANK];
 }
 
+// Komerční banka (KM format) writes account numbers in its "internal format": the digits N1..N16 of the usual
+// 16-digit field (prefix 6 + number 10) in the order N16 N14 N15 N12 N7 N8 N9 N10 N11 N13 N1 N2 N3 N4 N5 N6.
+export const KM_ORDER = Object.freeze([16, 14, 15, 12, 7, 8, 9, 10, 11, 13, 1, 2, 3, 4, 5, 6]);
+
+// Python km_account: picks code points by KM_ORDER; a field that is not 16 long is refused.
+export function kmAccount(account16) {
+  const cps = Array.from(account16);
+  if (cps.length !== 16) throw new Error("číslo účtu má víc než 16 číslic, do souboru GPC se nevejde");
+  return KM_ORDER.map((i) => cps[i - 1]).join("");
+}
+
 // Date3 {y, m, d} -> "ddmmyy"
 export function ddmmyy(d) {
   return pad2(d.d) + pad2(d.m) + pad2(d.y % 100);
@@ -99,29 +110,41 @@ export function money(x) {
 }
 
 // Header record (074): h.account, h.name, h.opening, h.closing, h.number, h.dateFrom, h.dateTo; debit and
-// credit are the sums of the movements (haléře, >= 0).
+// credit are the sums of the movements (haléře, >= 0). h.km (Komerční banka): own account in KB's internal
+// format, and the last 14 characters are h.iban (first 8 characters of the IBAN) + "MB" + 4 spaces when set.
 export function gpcHeader(h, debit, credit) {
-  const own = h.account.split("/")[0];
-  const line = "074" + acc16(own) + fit(h.name, 20)
+  let own = acc16(h.account.split("/")[0]);
+  let tail = " ".repeat(14);
+  if (h.km) {
+    own = kmAccount(own);
+    if (h.iban) tail = h.iban + "MB" + " ".repeat(4);
+  }
+  const line = "074" + own + fit(h.name, 20)
     + ddmmyy(prevDay(h.dateFrom))
     + cents(h.opening).padStart(14, "0") + (h.opening < 0 ? "-" : "+")
     + cents(h.closing).padStart(14, "0") + (h.closing < 0 ? "-" : "+")
     + cents(debit).padStart(14, "0") + "0"
     + cents(credit).padStart(14, "0") + "0"
-    + digits(String(h.number), 3) + ddmmyy(h.dateTo) + " ".repeat(14);
+    + digits(String(h.number), 3) + ddmmyy(h.dateTo) + tail;
   return checkLine(line);
 }
 
 // Movement record (075): t.account, t.code, t.amount (signed), t.vs, t.ks, t.ss, t.valuta, t.desc, t.currency, t.posted.
+// h.km (Komerční banka): own and counter account in KB's internal format, and the 4 characters before the
+// posting date are the data kind ("1001" CZK, "2001" other currencies) instead of the currency code.
 export function gpcItem(h, t) {
-  const own = h.account.split("/")[0];
-  const [counter, bank] = counterAccount(t.account);
-  const line = "075" + acc16(own) + counter + digits(t.code, 13)
+  let own = acc16(h.account.split("/")[0]);
+  let [counter, bank] = counterAccount(t.account);
+  let kind = hasOwn(CURRENCY_CODES, t.currency) ? CURRENCY_CODES[t.currency] : "0000";
+  if (h.km) {
+    own = kmAccount(own);
+    counter = kmAccount(counter);
+    kind = (t.currency === "CZK" ? "1" : "2") + "001";
+  }
+  const line = "075" + own + counter + digits(t.code, 13)
     + cents(t.amount).padStart(12, "0") + (t.amount < 0 ? "1" : "2")
     + digits(t.vs, 10) + "00" + bank + digits(t.ks, 4) + digits(t.ss, 10)
-    + ddmmyy(t.valuta) + fit(t.desc, 20) + "0"
-    + (hasOwn(CURRENCY_CODES, t.currency) ? CURRENCY_CODES[t.currency] : "0000")
-    + ddmmyy(t.posted);
+    + ddmmyy(t.valuta) + fit(t.desc, 20) + "0" + kind + ddmmyy(t.posted);
   return checkLine(line);
 }
 
